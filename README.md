@@ -281,6 +281,8 @@ Use `--skip-signature` only for isolated verifier fixtures; it is not a release 
 ```text
 fvt/app.py             application composition and lifecycle
 fvt/state.py           legal states and immutable snapshots
+fvt/contracts.py       typed interfaces between the app and its services
+fvt/coordinator.py     recording, transcription, and insertion flow
 fvt/audio.py           bounded capture and device-aware WAV handling
 fvt/file_audio.py      local file decode, chunking, and transcript save
 fvt/models.py          Fast / Accurate local-model catalog and downloads
@@ -292,7 +294,11 @@ fvt/permissions.py     macOS permission checks and Settings recovery
 fvt/storage.py         private paths, latest transcript, and rotating logs
 fvt/ui.py              setup window, settings, menu bar, and multi-display HUD
 scripts/               build interpreter, bundle, and launch verification
+tests/                 unittest suite, discovered with `unittest discover`
 site/                  static landing page, published to GitHub Pages
+run.sh                 source launcher and `.venv` bootstrap
+build_app.sh           optional local `.app` build
+pyproject.toml         package metadata, dependencies, ruff config
 ```
 
 The root `freevoicetranscribe.py`, `fn_listener.py`, and `overlay.py` files are compatibility shims for earlier imports and launch commands. New code should use the `fvt` package.
@@ -301,6 +307,6 @@ The root `freevoicetranscribe.py`, `fn_listener.py`, and `overlay.py` files are 
 
 See `CONTRIBUTING.md` for build instructions, testing expectations, and pull-request guidance.
 
-## License and distribution
+## License
 
-This project is released under the MIT License. See `LICENSE` for the full terms.
+[MIT](LICENSE) © Steve Defendre
