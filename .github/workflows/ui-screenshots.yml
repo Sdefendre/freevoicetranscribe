@@ -91,6 +91,20 @@ jobs:
               return cs.length > 0 && cs.every(([a, b]) => /^:?-+:?$/.test(line.slice(a, b).trim()));
             };
             const lines = visible(pr.body);
+            // Reference-style images: ![alt][id] resolves through a `[id]: url` definition line.
+            const refs = new Map();
+            const defs = new Set();
+            lines.forEach((line, i) => {
+              const m = line.match(/^[ \t]*(?:>[ \t]*)*\[([^\]]+)\]:\s*(?:<([^>]*)>|(\S+))/);
+              if (!m) return;
+              refs.set(m[1].trim().toLowerCase(), m[2] ?? m[3]);
+              defs.add(i);
+            });
+            const withRefs = (line) =>
+              line.replace(/!\[([^\]]*)\](?:\[([^\]]*)\])?(?!\()/g, (img, alt, id) => {
+                const url = refs.get(((id || alt) || '').trim().toLowerCase());
+                return url ? `![${alt}](${url})` : img;
+              });
             // Header cells for every line of every table, so an image row can be matched to its column header.
             const headers = new Map();
             for (let i = 1; i < lines.length; i++) {
@@ -99,11 +113,11 @@ jobs:
               for (let j = i - 1; j < lines.length && (j === i - 1 || (lines[j].includes('|') && lines[j].trim())); j++) headers.set(j, head);
             }
             for (let i = 0; i < lines.length; i++) {
-              const line = lines[i];
+              const line = withRefs(lines[i]);
               const head = headers.get(i);
               const imgs = [...line.matchAll(IMG)];
               if (!imgs.length) {
-                if (!head && !/^[\s|:-]+$/.test(line) && /^\W*(\w+\W+){0,2}(before|after)\b/i.test(line)) label = kind(line);
+                if (!head && !defs.has(i) && !/^[\s|:-]+$/.test(line) && /^\W*(\w+\W+){0,2}(before|after)\b/i.test(line)) label = kind(line);
                 continue;
               }
               for (const m of imgs) {
