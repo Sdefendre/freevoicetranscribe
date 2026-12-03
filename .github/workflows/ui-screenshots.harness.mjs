@@ -176,6 +176,11 @@ await expectFail(
   B('Examples:', '', `\t![Before](${BEFORE})`, `\t![After](${AFTER})`),
 );
 
+await expectPass(
+  'a paragraph in the parent item restores the parent content column',
+  B('- Before', '  - Details', '  Parent paragraph', '', `    ![Before](${BEFORE})`, '- After', '  - Details', '  Parent paragraph', '', `    ![After](${AFTER})`),
+);
+
 await expectFail(
   'a four-space-indented list line is still a code block',
   B(`    - ![Before](${BEFORE})`, `    - ![After](${AFTER})`),
@@ -209,6 +214,11 @@ await expectPass(
 );
 
 await expectPass(
+  'parenthesized text after a full reference image still resolves the label',
+  B(`![Before][b](original)`, '', `![After][a](original)`, '', `[b]: ${BEFORE}`, `[a]: ${AFTER}`),
+);
+
+await expectPass(
   'the first definition of a label wins',
   B('![Before][b]', '', '![After][b]', '', `[b]: ${BEFORE}`, '[b]: https://example.com/bad.png'),
 );
@@ -233,6 +243,26 @@ await expectPass(
 await expectPass(
   'tables without outer pipes match their column headers',
   B('Before | After', '--- | ---', `![x](${BEFORE}) | ![y](${AFTER})`),
+);
+
+await expectPass(
+  'a four-space indented fence is a code block, not a fence',
+  B('Examples:', '', '    ```', '', `![Before](${BEFORE})`, '', `![After](${AFTER})`),
+);
+
+await expectPass(
+  'a fence whose info string contains a backtick does not open',
+  B('```example`', '', `![Before](${BEFORE})`, '', `![After](${AFTER})`),
+);
+
+await expectFail(
+  'a double-backtick code span keeps image markdown hidden',
+  B('``![Before](' + BEFORE + ') ` tick``', '', '``![After](' + AFTER + ') ` tick``'),
+);
+
+await expectFail(
+  'removing an inline code span cannot fuse text into an image',
+  B('!`code`[Before](' + BEFORE + ')', '', '!`code`[After](' + AFTER + ')'),
 );
 
 await expectFail(

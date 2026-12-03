@@ -92,6 +92,30 @@ jobs:
               return out;
             };
             const attr = (tag, name) => attrs(tag).get(name);
+            // Inline code is documentation: drop each complete span, matching a run of N backticks with the
+            // next run of exactly N. A span becomes a space, so removing one cannot fuse neighbouring text.
+            const stripCodeSpans = (line) => {
+              let out = '';
+              let i = 0;
+              while (i < line.length) {
+                if (line[i] !== '`') { out += line[i]; i += 1; continue; }
+                let n = 0;
+                while (line[i + n] === '`') n += 1;
+                let j = i + n;
+                let close = -1;
+                while (j < line.length) {
+                  if (line[j] !== '`') { j += 1; continue; }
+                  let k = 0;
+                  while (line[j + k] === '`') k += 1;
+                  if (k === n) { close = j; break; }
+                  j += k;
+                }
+                if (close < 0) { out += line.slice(i, i + n); i += n; continue; }
+                out += ' ';
+                i = close + n;
+              }
+              return out;
+            };
             // Code is documentation, not a screenshot: drop comments, fenced blocks, indented blocks and inline code spans.
             // Indentation is measured from the current list item's content column, so list content stays content.
             const visible = (body) => {
@@ -100,28 +124,36 @@ jobs:
               let code = false;
               let blank = true;
               let pendingDef = false;
-              let listCol = 0;
+              // Content columns of the open list items, outermost first, so leaving a nested item restores its parent.
+              const listCols = [];
+              const listCol = () => (listCols.length ? listCols[listCols.length - 1] : 0);
               const width = (s) => [...s.match(/^[ \t]*/)[0]].reduce((n, c) => n + (c === '\t' ? 4 : 1), 0);
-              const inlineCode = /(`+)([^`\n]*?)\1/g;
               for (const line of String(body || '').replace(/<!--[\s\S]*?-->/g, '').split(/\r?\n/)) {
-                const m = line.match(/^[ \t]*(`{3,}|~{3,})(.*)$/);
+                const ind = width(line);
+                // A fence may be indented up to three spaces past the list content column; four is indented code.
+                const m = !code && ind < listCol() + 4 ? line.match(/^[ \t]*(`{3,}|~{3,})(.*)$/) : null;
                 if (fence) {
                   if (m && m[1][0] === fence.ch && m[1].length >= fence.len && !m[2].trim()) fence = undefined;
                   out.push('');
                   continue;
                 }
-                if (m) { fence = { ch: m[1][0], len: m[1].length }; out.push(''); blank = false; continue; }
+                // A backtick fence's info string cannot contain a backtick, so that line is ordinary text.
+                if (m && !(m[1][0] === '`' && m[2].includes('`'))) {
+                  fence = { ch: m[1][0], len: m[1].length };
+                  out.push('');
+                  blank = false;
+                  continue;
+                }
                 if (!line.trim()) { pendingDef = false; out.push(''); blank = !code; continue; }
                 if (pendingDef) {
                   pendingDef = false;
                   blank = false;
-                  out.push(line.replace(inlineCode, ''));
+                  out.push(stripCodeSpans(line));
                   continue;
                 }
-                const ind = width(line);
                 // Judge code indentation against the list context that already exists: four spaces past the
                 // current list content column, or four spaces at top level, is still a code block.
-                const codeLine = ind >= listCol + 4;
+                const codeLine = ind >= listCol() + 4;
                 if (code) {
                   if (codeLine) continue;
                   code = false;
@@ -130,12 +162,12 @@ jobs:
                   continue;
                 }
                 const item = line.match(/^[ \t]*(?:[-*+]|\d{1,9}[.)])([ \t]+|$)/);
-                if (item) listCol = ind + item[0].trimStart().length;
-                else if (ind < listCol) listCol = 0;
+                while (listCols.length && ind < listCol()) listCols.pop();
+                if (item) listCols.push(ind + item[0].trimStart().length);
                 // `[id]:` may put its destination on the next line, and that line is content, not indented code.
                 if (/^[ \t]*(?:>[ \t]*)*\[[^\]]+\]:[ \t]*$/.test(line)) pendingDef = true;
                 blank = false;
-                out.push(line.replace(inlineCode, ''));
+                out.push(stripCodeSpans(line));
               }
               // An <img> tag wrapped over several lines is still one element: collapse its inner newlines.
               return out.join('\n').replace(/<img\b[^>]*>/gi, (t) => t.replace(/\s*\n\s*/g, ' ')).split('\n');
@@ -196,7 +228,7 @@ jobs:
               blockStart = /^[ \t]*(?:#{1,6}[ \t]|>|[-*+][ \t]|\d{1,9}[.)][ \t]|`{3,}|~{3,}|<|=+[ \t]*$|-{3,}[ \t]*$|(?:\*[ \t]*){3,}$|(?:_[ \t]*){3,}$)/.test(line);
             }
             const withRefs = (line) =>
-              line.replace(/!\[([^\]]*)\](?:\[([^\]]*)\])?(?!\()/g, (img, alt, id, off) => {
+              line.replace(/!\[([^\]]*)\](?:\[([^\]]*)\]|(?!\())/g, (img, alt, id, off) => {
                 if (escapedAt(line, off)) return img;
                 const url = refs.get(refKey(id || alt));
                 return url ? `![${alt}](${url})` : img;
