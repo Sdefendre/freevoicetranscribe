@@ -30,7 +30,11 @@ jobs:
             const { owner, repo } = context.repo;
             if (pr.labels.some((l) => l.name === LABEL)) return core.notice(`Label "${LABEL}" present: screenshot check skipped.`);
             const files = await github.paginate(github.rest.pulls.listFiles, { owner, repo, pull_number: pr.number, per_page: 100 });
-            const ui = files.map((f) => f.filename).filter((f) => UI.test(f) && !IGNORE.test(f));
+            const isUi = (p) => typeof p === 'string' && UI.test(p) && !IGNORE.test(p);
+            // A rename counts if either side was site UI, so moving a UI file out of site/ is still a UI change.
+            const ui = files
+              .map((f) => (isUi(f.filename) ? f.filename : isUi(f.previous_filename) ? f.previous_filename : null))
+              .filter(Boolean);
             if (!ui.length) return core.info('No UI files changed.');
 
             // GitHub-hosted image: PR uploads, or a raw/blob image path in this repo.
