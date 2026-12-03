@@ -218,6 +218,11 @@ await expectPass(
   B(`![Before][b](original)`, '', `![After][a](original)`, '', `[b]: ${BEFORE}`, `[a]: ${AFTER}`),
 );
 
+await expectFail(
+  'image markdown inside a definition title is not a screenshot',
+  B(`[unused]: https://example.com "![Before](${BEFORE}) ![After](${AFTER})"`),
+);
+
 await expectPass(
   'the first definition of a label wins',
   B('![Before][b]', '', '![After][b]', '', `[b]: ${BEFORE}`, '[b]: https://example.com/bad.png'),
@@ -238,6 +243,11 @@ await expectPass(
 await expectPass(
   'tables with outer pipes match their column headers',
   B('| Before | After |', '| --- | --- |', `| ![x](${BEFORE}) | ![y](${AFTER}) |`),
+);
+
+await expectPass(
+  'a delimiter-like body row does not replace table headers',
+  B('| Before | After |', '| --- | --- |', '| --- | --- |', `| ![x](${BEFORE}) | ![y](${AFTER}) |`),
 );
 
 await expectPass(

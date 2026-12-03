@@ -236,11 +236,14 @@ jobs:
             // Header cells for every line of every table, so an image row can be matched to its column header.
             const headers = new Map();
             for (let i = 1; i < lines.length; i++) {
-              if (!separator(lines[i]) || !lines[i - 1].includes('|')) continue;
+              // Only the first delimiter row starts a table; a delimiter-like body row does not replace its headers.
+              if (headers.has(i - 1) || !separator(lines[i]) || !lines[i - 1].includes('|')) continue;
               const head = cells(lines[i - 1]).map(([a, b]) => lines[i - 1].slice(a, b).trim());
               for (let j = i - 1; j < lines.length && (j === i - 1 || (lines[j].includes('|') && lines[j].trim())); j++) headers.set(j, head);
             }
             for (let i = 0; i < lines.length; i++) {
+              // A definition renders as nothing, so image markdown inside its quoted title is not a screenshot.
+              if (defs.has(i)) continue;
               const line = withRefs(lines[i]);
               const head = headers.get(i);
               const imgs = [...line.matchAll(IMG)];
