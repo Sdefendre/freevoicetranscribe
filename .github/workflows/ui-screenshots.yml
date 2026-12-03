@@ -92,17 +92,20 @@ jobs:
             };
             const lines = visible(pr.body);
             // Reference-style images: ![alt][id] resolves through a `[id]: url` definition line.
+            // Labels match case-insensitively with whitespace collapsed, and the first definition wins.
+            const refKey = (s) => String(s).toLowerCase().replace(/\s+/g, ' ').trim();
             const refs = new Map();
             const defs = new Set();
             lines.forEach((line, i) => {
               const m = line.match(/^[ \t]*(?:>[ \t]*)*\[([^\]]+)\]:\s*(?:<([^>]*)>|(\S+))/);
               if (!m) return;
-              refs.set(m[1].trim().toLowerCase(), m[2] ?? m[3]);
+              const key = refKey(m[1]);
+              if (!refs.has(key)) refs.set(key, m[2] ?? m[3]);
               defs.add(i);
             });
             const withRefs = (line) =>
               line.replace(/!\[([^\]]*)\](?:\[([^\]]*)\])?(?!\()/g, (img, alt, id) => {
-                const url = refs.get(((id || alt) || '').trim().toLowerCase());
+                const url = refs.get(refKey(id || alt));
                 return url ? `![${alt}](${url})` : img;
               });
             // Header cells for every line of every table, so an image row can be matched to its column header.
