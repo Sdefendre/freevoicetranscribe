@@ -31,7 +31,7 @@ jobs:
             if (pr.labels.some((l) => l.name === LABEL)) return core.notice(`Label "${LABEL}" present: screenshot check skipped.`);
             const files = await github.paginate(github.rest.pulls.listFiles, { owner, repo, pull_number: pr.number, per_page: 100 });
             const isUi = (p) => typeof p === 'string' && UI.test(p) && !IGNORE.test(p);
-            // A rename counts if either side was site UI, so moving a UI file out of site/ is still a UI change.
+            // A rename counts if either side was UI, so moving a UI file out of a watched path is still a UI change.
             const ui = files
               .map((f) => (isUi(f.filename) ? f.filename : isUi(f.previous_filename) ? f.previous_filename : null))
               .filter(Boolean);
@@ -51,47 +51,67 @@ jobs:
               if (h === 'raw.githubusercontent.com') return img && p.startsWith(here);
               return false;
             };
-            // An image is Before/After by its alt text, its table column header, or the nearest label line above it.
+            // An image is Before/After by its alt text, its table column header, the label on its line, or the nearest label line above it.
             const kind = (s) => (String(s).match(/\b(before|after)\b/i) || [])[1]?.toLowerCase();
             const both = (s) => ['before', 'after'].filter((k) => new RegExp(`\\b${k}\\b`, 'i').test(s));
             const IMG = /!\[([^\]]*)\]\(\s*<?([^)\s>]*)|<img\b([^>]*)>/gi;
-            // Code is documentation, not a screenshot: drop comments, fenced blocks, indented
-            // code blocks and inline code spans.
+            // An odd backslash run before `!` or `<` escapes the marker, so GitHub renders text instead of an image.
+            const escapedAt = (s, i) => {
+              let n = 0;
+              for (let k = i - 1; k >= 0 && s[k] === '\\'; k--) n++;
+              return n % 2 === 1;
+            };
+            // Quoted and unquoted attribute values are parsed separately: an unquoted value ends at whitespace.
+            const attr = (tag, name) => {
+              const m = tag.match(new RegExp(`(?:^|\\s)${name}\\s*=\\s*(?:"([^"]*)"|'([^']*)'|([^\\s"'=<>\x60]+))`, 'i'));
+              return m ? (m[1] ?? m[2] ?? m[3]) : undefined;
+            };
+            // Code is documentation, not a screenshot: drop comments, fenced blocks, indented blocks and inline code spans.
+            // Indentation is measured from the current list item's content column, so list content stays content.
             const visible = (body) => {
               const out = [];
               let fence;
               let code = false;
               let blank = true;
-              let list = false;
+              let pendingDef = false;
+              let listCol = 0;
+              const width = (s) => [...s.match(/^[ \t]*/)[0]].reduce((n, c) => n + (c === '\t' ? 4 : 1), 0);
+              const inlineCode = /(`+)([^`\n]*?)\1/g;
               for (const line of String(body || '').replace(/<!--[\s\S]*?-->/g, '').split(/\r?\n/)) {
                 const m = line.match(/^[ \t]*(`{3,}|~{3,})(.*)$/);
                 if (fence) {
                   if (m && m[1][0] === fence.ch && m[1].length >= fence.len && !m[2].trim()) fence = undefined;
-                  continue;
-                }
-                if (m) { fence = { ch: m[1][0], len: m[1].length }; blank = false; continue; }
-                const indented = /^(?: {4}|\t)/.test(line);
-                if (!line.trim()) {
-                  blank = !code;
                   out.push('');
                   continue;
                 }
-                if (code && indented) continue;
-                if (code) code = false;
-                // A list item keeps its indented link definitions out of code-block treatment;
-                // indented image markdown stays code so a nested example cannot satisfy the gate.
-                const item = /^[ \t]*(?:[-*+]|\d{1,9}[.)])(?:[ \t]|$)/.test(line);
-                if (item) list = true;
-                else if (!indented) list = false;
-                const definition = /^[ \t]*(?:>[ \t]*)*\[[^\]]+\]:/.test(line);
-                if (indented && blank && !(list && definition)) {
+                if (m) { fence = { ch: m[1][0], len: m[1].length }; out.push(''); blank = false; continue; }
+                if (!line.trim()) { out.push(''); blank = !code; continue; }
+                if (pendingDef) {
+                  pendingDef = false;
+                  blank = false;
+                  out.push(line.replace(inlineCode, ''));
+                  continue;
+                }
+                const ind = width(line);
+                const item = line.match(/^[ \t]*(?:[-*+]|\d{1,9}[.)])([ \t]+|$)/);
+                if (item) listCol = ind + item[0].trimStart().length;
+                else if (ind < listCol) listCol = 0;
+                // Indented code needs four spaces past the current list content column; a list continuation stays content.
+                const codeLine = ind >= listCol + 4;
+                if (code) {
+                  if (codeLine) continue;
+                  code = false;
+                } else if (codeLine && blank) {
                   code = true;
                   continue;
                 }
+                // `[id]:` may put its destination on the next line, and that line is content, not indented code.
+                if (/^[ \t]*(?:>[ \t]*)*\[[^\]]+\]:[ \t]*$/.test(line)) pendingDef = true;
                 blank = false;
-                out.push(line.replace(/(`+)([^`\n]*?)\1/g, ''));
+                out.push(line.replace(inlineCode, ''));
               }
-              return out;
+              // An <img> tag wrapped over several lines is still one element: collapse its inner newlines.
+              return out.join('\n').replace(/<img\b[^>]*>/gi, (t) => t.replace(/\s*\n\s*/g, ' ')).split('\n');
             };
             const found = new Set();
             let label;
@@ -115,19 +135,41 @@ jobs:
             };
             const lines = visible(pr.body);
             // Reference-style images: ![alt][id] resolves through a `[id]: url` definition line.
-            // Labels match case-insensitively with whitespace collapsed, and the first definition wins.
+            // A definition counts only at a block boundary, a destination may sit on the next line,
+            // labels match case-insensitively with whitespace collapsed, and the first definition wins.
             const refKey = (s) => String(s).toLowerCase().replace(/\s+/g, ' ').trim();
             const refs = new Map();
             const defs = new Set();
-            lines.forEach((line, i) => {
-              const m = line.match(/^[ \t]*(?:>[ \t]*)*\[([^\]]+)\]:\s*(?:<([^>]*)>|(\S+))/);
-              if (!m) return;
-              const key = refKey(m[1]);
-              if (!refs.has(key)) refs.set(key, m[2] ?? m[3]);
-              defs.add(i);
-            });
+            const DEF = /^[ \t]*(?:>[ \t]*)*\[([^\]]+)\]:[ \t]*(.*)$/;
+            const DEST = /^(?:<([^>]*)>|(\S+))(?:[ \t]+["'(].*)?$/;
+            let blockStart = true;
+            for (let i = 0; i < lines.length; i++) {
+              const line = lines[i];
+              if (!line.trim()) { blockStart = true; continue; }
+              const m = line.match(DEF);
+              if (m && blockStart) {
+                const at = i;
+                const rest = m[2].trim();
+                let d = rest ? rest.match(DEST) : null;
+                if (rest && !d) { blockStart = false; continue; }
+                if (!d) {
+                  d = (lines[i + 1] || '').trim().match(DEST);
+                  if (d) { defs.add(i + 1); i += 1; }
+                }
+                if (d) {
+                  const key = refKey(m[1]);
+                  if (!refs.has(key)) refs.set(key, d[1] ?? d[2]);
+                }
+                defs.add(at);
+                blockStart = true;
+                continue;
+              }
+              // A heading, quote, list item, fence, HTML block or table starts a new block; paragraph text does not.
+              blockStart = /^[ \t]*(?:#{1,6}[ \t]|>|[-*+][ \t]|\d{1,9}[.)][ \t]|`{3,}|~{3,}|<)/.test(line);
+            }
             const withRefs = (line) =>
-              line.replace(/!\[([^\]]*)\](?:\[([^\]]*)\])?(?!\()/g, (img, alt, id) => {
+              line.replace(/!\[([^\]]*)\](?:\[([^\]]*)\])?(?!\()/g, (img, alt, id, off) => {
+                if (escapedAt(line, off)) return img;
                 const url = refs.get(refKey(id || alt));
                 return url ? `![${alt}](${url})` : img;
               });
@@ -147,14 +189,20 @@ jobs:
                 continue;
               }
               for (const m of imgs) {
-                const attr = (n) => (m[3]?.match(new RegExp(`\\b${n}\\s*=\\s*["']?([^"'>]*)`, 'i')) || [])[1];
-                const url = m[3] === undefined ? m[2] : attr('src');
-                const alt = m[3] === undefined ? m[1] : attr('alt') || '';
+                if (escapedAt(line, m.index)) continue;
+                const html = m[3] !== undefined;
+                const url = html ? attr(m[3], 'src') : m[2];
+                const alt = html ? attr(m[3], 'alt') || '' : m[1];
                 if (!hosted(url)) continue;
                 let ks = both(alt);
                 if (!ks.length && head) {
                   const col = cells(line).findIndex(([a, b]) => m.index >= a && m.index < b);
                   ks = both(head[col] || '');
+                }
+                if (!ks.length) {
+                  const prefix = line.slice(0, m.index).replace(/<[^>]*>/g, ' ');
+                  const same = (prefix.match(/\b(before|after)\b[\s*_:~-]*$/i) || [])[1];
+                  if (same) ks = [same.toLowerCase()];
                 }
                 if (!ks.length && label) ks = [label];
                 ks.forEach((k) => found.add(k));
@@ -164,3 +212,11 @@ jobs:
             if (!missing.length) return core.info(`UI files changed (${ui.length}); Before and After images found.`);
             const list = ui.slice(0, 10).join(', ') + (ui.length > 10 ? `, +${ui.length - 10} more` : '');
             core.setFailed(`UI files changed (${list}) but PR body lacks GitHub-hosted Before/After images (missing: ${missing.join(', ')}). Add a "Before" and "After" section with images uploaded to this PR, or a human may add label ${LABEL}.`);
+
+  parser-tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - name: Parser tests
+        run: node .github/workflows/ui-screenshots.test.mjs
