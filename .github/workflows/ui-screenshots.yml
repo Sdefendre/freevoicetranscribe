@@ -55,17 +55,34 @@ jobs:
             const kind = (s) => (String(s).match(/\b(before|after)\b/i) || [])[1]?.toLowerCase();
             const both = (s) => ['before', 'after'].filter((k) => new RegExp(`\\b${k}\\b`, 'i').test(s));
             const IMG = /!\[([^\]]*)\]\(\s*<?([^)\s>]*)|<img\b([^>]*)>/gi;
-            // Code is documentation, not a screenshot: drop comments, fenced blocks and inline code spans.
+            // Code is documentation, not a screenshot: drop comments, fenced blocks, indented
+            // code blocks and inline code spans.
             const visible = (body) => {
               const out = [];
               let fence;
+              let code = false;
+              let blank = true;
               for (const line of String(body || '').replace(/<!--[\s\S]*?-->/g, '').split(/\r?\n/)) {
                 const m = line.match(/^[ \t]*(`{3,}|~{3,})(.*)$/);
                 if (fence) {
                   if (m && m[1][0] === fence.ch && m[1].length >= fence.len && !m[2].trim()) fence = undefined;
                   continue;
                 }
-                if (m) { fence = { ch: m[1][0], len: m[1].length }; continue; }
+                if (m) { fence = { ch: m[1][0], len: m[1].length }; blank = false; continue; }
+                const indented = /^(?: {4}|\t)/.test(line);
+                if (!line.trim()) {
+                  blank = !code;
+                  out.push('');
+                  continue;
+                }
+                if (code) {
+                  if (indented) continue;
+                  code = false;
+                } else if (indented && blank) {
+                  code = true;
+                  continue;
+                }
+                blank = false;
                 out.push(line.replace(/(`+)([^`\n]*?)\1/g, ''));
               }
               return out;
