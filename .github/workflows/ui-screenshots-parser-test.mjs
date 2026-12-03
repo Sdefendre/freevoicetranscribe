@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Runs the github-script body from ui-screenshots.yml against stubbed core/github/context.
-// No dependencies: `node .github/workflows/ui-screenshots.test.mjs`.
+// No dependencies: `node .github/workflows/ui-screenshots-parser-test.mjs`.
 
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
