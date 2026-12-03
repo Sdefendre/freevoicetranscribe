@@ -1,0 +1,126 @@
+name: UI screenshots
+
+# Enforces: every UI PR needs real GitHub-hosted Before and After screenshots.
+# Escape hatch: a human adds the "no-screenshots" label.
+on:
+  pull_request:
+    types: [opened, edited, synchronize, reopened, labeled, unlabeled]
+
+permissions:
+  contents: read
+  pull-requests: read
+
+concurrency:
+  group: ui-screenshots-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  before-after:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        with:
+          script: |
+            // Site UI lives under site/: html, css, js, and image/svg assets.
+            const UI = /^site\/.+\.(html|css|js|svg|png|jpe?g|gif|webp|ico)$/;
+            const IGNORE = /(^|\/)(__tests__|tests?|e2e)\/|\.(test|spec)\.[jt]sx?$/;
+            const LABEL = 'no-screenshots';
+            const pr = context.payload.pull_request;
+            const { owner, repo } = context.repo;
+            if (pr.labels.some((l) => l.name === LABEL)) return core.notice(`Label "${LABEL}" present: screenshot check skipped.`);
+            const files = await github.paginate(github.rest.pulls.listFiles, { owner, repo, pull_number: pr.number, per_page: 100 });
+            const isUi = (p) => typeof p === 'string' && UI.test(p) && !IGNORE.test(p);
+            // A rename counts if either side was site UI, so moving a UI file out of site/ is still a UI change.
+            const ui = files
+              .map((f) => (isUi(f.filename) ? f.filename : isUi(f.previous_filename) ? f.previous_filename : null))
+              .filter(Boolean);
+            if (!ui.length) return core.info('No UI files changed.');
+
+            // GitHub-hosted image: PR uploads, or a raw/blob image path in this repo.
+            const hosted = (u) => {
+              let x;
+              try { x = new URL(u); } catch { return false; }
+              const h = x.hostname.toLowerCase();
+              const p = decodeURIComponent(x.pathname).toLowerCase();
+              const here = `/${owner}/${repo}/`.toLowerCase();
+              const img = /\.(png|jpe?g|gif|webp|svg)$/.test(p);
+              if (x.protocol !== 'https:') return false;
+              if (h === 'user-images.githubusercontent.com' || h === 'private-user-images.githubusercontent.com') return p.length > 1;
+              if (h === 'github.com') return /^\/user-attachments\/assets\/[\w-]+$/.test(p) || (img && p.startsWith(here) && /^\/[^/]+\/[^/]+\/(blob|raw)\//.test(p));
+              if (h === 'raw.githubusercontent.com') return img && p.startsWith(here);
+              return false;
+            };
+            // An image is Before/After by its alt text, its table column header, or the nearest label line above it.
+            const kind = (s) => (String(s).match(/\b(before|after)\b/i) || [])[1]?.toLowerCase();
+            const both = (s) => ['before', 'after'].filter((k) => new RegExp(`\\b${k}\\b`, 'i').test(s));
+            const IMG = /!\[([^\]]*)\]\(\s*<?([^)\s>]*)|<img\b([^>]*)>/gi;
+            // Code is documentation, not a screenshot: drop comments, fenced blocks and inline code spans.
+            const visible = (body) => {
+              const out = [];
+              let fence;
+              for (const line of String(body || '').replace(/<!--[\s\S]*?-->/g, '').split(/\r?\n/)) {
+                const m = line.match(/^[ \t]*(`{3,}|~{3,})(.*)$/);
+                if (fence) {
+                  if (m && m[1][0] === fence.ch && m[1].length >= fence.len && !m[2].trim()) fence = undefined;
+                  continue;
+                }
+                if (m) { fence = { ch: m[1][0], len: m[1].length }; continue; }
+                out.push(line.replace(/(`+)([^`\n]*?)\1/g, ''));
+              }
+              return out;
+            };
+            const found = new Set();
+            let label;
+            // Markdown table cells, with or without the optional outer pipes.
+            const cells = (line) => {
+              const spans = [];
+              let start = 0;
+              for (let i = 0; i < line.length; i++) {
+                if (line[i] === '\\') { i++; continue; }
+                if (line[i] === '|') { spans.push([start, i]); start = i + 1; }
+              }
+              spans.push([start, line.length]);
+              if (spans.length > 1 && !line.slice(spans[0][0], spans[0][1]).trim()) spans.shift();
+              if (spans.length > 1 && !line.slice(spans[spans.length - 1][0], spans[spans.length - 1][1]).trim()) spans.pop();
+              return spans;
+            };
+            const separator = (line) => {
+              if (!line.includes('|')) return false;
+              const cs = cells(line);
+              return cs.length > 0 && cs.every(([a, b]) => /^:?-+:?$/.test(line.slice(a, b).trim()));
+            };
+            const lines = visible(pr.body);
+            // Header cells for every line of every table, so an image row can be matched to its column header.
+            const headers = new Map();
+            for (let i = 1; i < lines.length; i++) {
+              if (!separator(lines[i]) || !lines[i - 1].includes('|')) continue;
+              const head = cells(lines[i - 1]).map(([a, b]) => lines[i - 1].slice(a, b).trim());
+              for (let j = i - 1; j < lines.length && (j === i - 1 || (lines[j].includes('|') && lines[j].trim())); j++) headers.set(j, head);
+            }
+            for (let i = 0; i < lines.length; i++) {
+              const line = lines[i];
+              const head = headers.get(i);
+              const imgs = [...line.matchAll(IMG)];
+              if (!imgs.length) {
+                if (!head && !/^[\s|:-]+$/.test(line) && /^\W*(\w+\W+){0,2}(before|after)\b/i.test(line)) label = kind(line);
+                continue;
+              }
+              for (const m of imgs) {
+                const attr = (n) => (m[3]?.match(new RegExp(`\\b${n}\\s*=\\s*["']?([^"'>]*)`, 'i')) || [])[1];
+                const url = m[3] === undefined ? m[2] : attr('src');
+                const alt = m[3] === undefined ? m[1] : attr('alt') || '';
+                if (!hosted(url)) continue;
+                let ks = both(alt);
+                if (!ks.length && head) {
+                  const col = cells(line).findIndex(([a, b]) => m.index >= a && m.index < b);
+                  ks = both(head[col] || '');
+                }
+                if (!ks.length && label) ks = [label];
+                ks.forEach((k) => found.add(k));
+              }
+            }
+            const missing = ['Before', 'After'].filter((k) => !found.has(k.toLowerCase()));
+            if (!missing.length) return core.info(`UI files changed (${ui.length}); Before and After images found.`);
+            const list = ui.slice(0, 10).join(', ') + (ui.length > 10 ? `, +${ui.length - 10} more` : '');
+            core.setFailed(`UI files changed (${list}) but PR body lacks GitHub-hosted Before/After images (missing: ${missing.join(', ')}). Add a "Before" and "After" section with images uploaded to this PR, or a human may add label ${LABEL}.`);
