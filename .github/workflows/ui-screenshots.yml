@@ -62,6 +62,7 @@ jobs:
               let fence;
               let code = false;
               let blank = true;
+              let list = false;
               for (const line of String(body || '').replace(/<!--[\s\S]*?-->/g, '').split(/\r?\n/)) {
                 const m = line.match(/^[ \t]*(`{3,}|~{3,})(.*)$/);
                 if (fence) {
@@ -75,10 +76,15 @@ jobs:
                   out.push('');
                   continue;
                 }
-                if (code) {
-                  if (indented) continue;
-                  code = false;
-                } else if (indented && blank) {
+                if (code && indented) continue;
+                if (code) code = false;
+                // A list item keeps its indented link definitions out of code-block treatment;
+                // indented image markdown stays code so a nested example cannot satisfy the gate.
+                const item = /^[ \t]*(?:[-*+]|\d{1,9}[.)])(?:[ \t]|$)/.test(line);
+                if (item) list = true;
+                else if (!indented) list = false;
+                const definition = /^[ \t]*(?:>[ \t]*)*\[[^\]]+\]:/.test(line);
+                if (indented && blank && !(list && definition)) {
                   code = true;
                   continue;
                 }
