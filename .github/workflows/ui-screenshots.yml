@@ -247,4 +247,4 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Parser tests
-        run: node .github/workflows/ui-screenshots-parser-test.mjs
+        run: node .github/workflows/ui-screenshots.harness.mjs
