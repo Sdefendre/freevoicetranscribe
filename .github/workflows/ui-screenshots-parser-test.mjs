@@ -124,6 +124,11 @@ await expectPass(
 );
 
 await expectFail(
+  'attribute-like text inside a quoted value is not an attribute',
+  B(`<img title=" src=${BEFORE} alt=Before">`, '', `<img title=" src=${AFTER} alt=After">`),
+);
+
+await expectFail(
   'unquoted src still has to be a hosted image',
   B(`<img src=https://example.com/shot.png alt="Before">`, '', `<img src=${AFTER} width="400" alt="After">`),
   { missing: ['Before'] },
@@ -171,11 +176,31 @@ await expectFail(
   B('Examples:', '', `\t![Before](${BEFORE})`, `\t![After](${AFTER})`),
 );
 
+await expectFail(
+  'a four-space-indented list line is still a code block',
+  B(`    - ![Before](${BEFORE})`, `    - ![After](${AFTER})`),
+);
+
 // --- reference definitions ----------------------------------------------------------
 
 await expectFail(
   'a definition that continues a paragraph is not a definition',
   B('![Before][b]', '', '![After][a]', '', 'Prose that keeps going', `[b]: ${BEFORE}`, `[a]: ${AFTER}`),
+);
+
+await expectFail(
+  'a blank line ends an incomplete definition',
+  B('[unused]:', '', `    ![Before](${BEFORE})`, `    ![After](${AFTER})`),
+);
+
+await expectPass(
+  'a thematic break is a definition boundary',
+  B('![Before][b]', '', '![After][a]', '', '---', `[b]: ${BEFORE}`, `[a]: ${AFTER}`),
+);
+
+await expectPass(
+  'a setext underline is a definition boundary',
+  B('Screenshots', '===', `[b]: ${BEFORE}`, `[a]: ${AFTER}`, '', '![Before][b]', '', '![After][a]'),
 );
 
 await expectPass(

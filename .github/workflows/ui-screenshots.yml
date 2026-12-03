@@ -61,11 +61,37 @@ jobs:
               for (let k = i - 1; k >= 0 && s[k] === '\\'; k--) n++;
               return n % 2 === 1;
             };
-            // Quoted and unquoted attribute values are parsed separately: an unquoted value ends at whitespace.
-            const attr = (tag, name) => {
-              const m = tag.match(new RegExp(`(?:^|\\s)${name}\\s*=\\s*(?:"([^"]*)"|'([^']*)'|([^\\s"'=<>\x60]+))`, 'i'));
-              return m ? (m[1] ?? m[2] ?? m[3]) : undefined;
+            // Tokenize HTML attributes so names inside a quoted value are not mistaken for attributes,
+            // and an unquoted value ends at whitespace.
+            const attrs = (tag) => {
+              const out = new Map();
+              let i = 0;
+              while (i < tag.length) {
+                while (i < tag.length && /[\s/]/.test(tag[i])) i++;
+                const start = i;
+                while (i < tag.length && !/[\s=/>]/.test(tag[i])) i++;
+                const name = tag.slice(start, i).toLowerCase();
+                while (i < tag.length && /\s/.test(tag[i])) i++;
+                if (tag[i] !== '=') { if (name) out.set(name, ''); continue; }
+                i++;
+                while (i < tag.length && /\s/.test(tag[i])) i++;
+                let value = '';
+                if (tag[i] === '"' || tag[i] === "'") {
+                  const q = tag[i++];
+                  const vs = i;
+                  while (i < tag.length && tag[i] !== q) i++;
+                  value = tag.slice(vs, i);
+                  if (tag[i] === q) i++;
+                } else {
+                  const vs = i;
+                  while (i < tag.length && !/[\s>]/.test(tag[i])) i++;
+                  value = tag.slice(vs, i);
+                }
+                if (name && !out.has(name)) out.set(name, value);
+              }
+              return out;
             };
+            const attr = (tag, name) => attrs(tag).get(name);
             // Code is documentation, not a screenshot: drop comments, fenced blocks, indented blocks and inline code spans.
             // Indentation is measured from the current list item's content column, so list content stays content.
             const visible = (body) => {
@@ -85,7 +111,7 @@ jobs:
                   continue;
                 }
                 if (m) { fence = { ch: m[1][0], len: m[1].length }; out.push(''); blank = false; continue; }
-                if (!line.trim()) { out.push(''); blank = !code; continue; }
+                if (!line.trim()) { pendingDef = false; out.push(''); blank = !code; continue; }
                 if (pendingDef) {
                   pendingDef = false;
                   blank = false;
@@ -93,10 +119,8 @@ jobs:
                   continue;
                 }
                 const ind = width(line);
-                const item = line.match(/^[ \t]*(?:[-*+]|\d{1,9}[.)])([ \t]+|$)/);
-                if (item) listCol = ind + item[0].trimStart().length;
-                else if (ind < listCol) listCol = 0;
-                // Indented code needs four spaces past the current list content column; a list continuation stays content.
+                // Judge code indentation against the list context that already exists: four spaces past the
+                // current list content column, or four spaces at top level, is still a code block.
                 const codeLine = ind >= listCol + 4;
                 if (code) {
                   if (codeLine) continue;
@@ -105,6 +129,9 @@ jobs:
                   code = true;
                   continue;
                 }
+                const item = line.match(/^[ \t]*(?:[-*+]|\d{1,9}[.)])([ \t]+|$)/);
+                if (item) listCol = ind + item[0].trimStart().length;
+                else if (ind < listCol) listCol = 0;
                 // `[id]:` may put its destination on the next line, and that line is content, not indented code.
                 if (/^[ \t]*(?:>[ \t]*)*\[[^\]]+\]:[ \t]*$/.test(line)) pendingDef = true;
                 blank = false;
@@ -164,8 +191,9 @@ jobs:
                 blockStart = true;
                 continue;
               }
-              // A heading, quote, list item, fence, HTML block or table starts a new block; paragraph text does not.
-              blockStart = /^[ \t]*(?:#{1,6}[ \t]|>|[-*+][ \t]|\d{1,9}[.)][ \t]|`{3,}|~{3,}|<)/.test(line);
+              // A heading, quote, list item, fence, HTML block, thematic break or setext underline starts a
+              // new block; ordinary paragraph text does not.
+              blockStart = /^[ \t]*(?:#{1,6}[ \t]|>|[-*+][ \t]|\d{1,9}[.)][ \t]|`{3,}|~{3,}|<|=+[ \t]*$|-{3,}[ \t]*$|(?:\*[ \t]*){3,}$|(?:_[ \t]*){3,}$)/.test(line);
             }
             const withRefs = (line) =>
               line.replace(/!\[([^\]]*)\](?:\[([^\]]*)\])?(?!\()/g, (img, alt, id, off) => {
