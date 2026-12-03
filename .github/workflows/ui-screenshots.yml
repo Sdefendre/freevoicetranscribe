@@ -68,14 +68,38 @@ jobs:
             };
             const found = new Set();
             let label;
-            let header;
-            for (const line of visible(pr.body)) {
-              const row = /^\s*\|/.test(line);
-              if (!row) header = undefined;
+            // Markdown table cells, with or without the optional outer pipes.
+            const cells = (line) => {
+              const spans = [];
+              let start = 0;
+              for (let i = 0; i < line.length; i++) {
+                if (line[i] === '\\') { i++; continue; }
+                if (line[i] === '|') { spans.push([start, i]); start = i + 1; }
+              }
+              spans.push([start, line.length]);
+              if (spans.length > 1 && !line.slice(spans[0][0], spans[0][1]).trim()) spans.shift();
+              if (spans.length > 1 && !line.slice(spans[spans.length - 1][0], spans[spans.length - 1][1]).trim()) spans.pop();
+              return spans;
+            };
+            const separator = (line) => {
+              if (!line.includes('|')) return false;
+              const cs = cells(line);
+              return cs.length > 0 && cs.every(([a, b]) => /^:?-+:?$/.test(line.slice(a, b).trim()));
+            };
+            const lines = visible(pr.body);
+            // Header cells for every line of every table, so an image row can be matched to its column header.
+            const headers = new Map();
+            for (let i = 1; i < lines.length; i++) {
+              if (!separator(lines[i]) || !lines[i - 1].includes('|')) continue;
+              const head = cells(lines[i - 1]).map(([a, b]) => lines[i - 1].slice(a, b).trim());
+              for (let j = i - 1; j < lines.length && (j === i - 1 || (lines[j].includes('|') && lines[j].trim())); j++) headers.set(j, head);
+            }
+            for (let i = 0; i < lines.length; i++) {
+              const line = lines[i];
+              const head = headers.get(i);
               const imgs = [...line.matchAll(IMG)];
               if (!imgs.length) {
-                if (row && !header && !/^[\s|:-]+$/.test(line)) header = line.split('|');
-                else if (!row && /^\W*(\w+\W+){0,2}(before|after)\b/i.test(line)) label = kind(line);
+                if (!head && !/^[\s|:-]+$/.test(line) && /^\W*(\w+\W+){0,2}(before|after)\b/i.test(line)) label = kind(line);
                 continue;
               }
               for (const m of imgs) {
@@ -84,7 +108,10 @@ jobs:
                 const alt = m[3] === undefined ? m[1] : attr('alt') || '';
                 if (!hosted(url)) continue;
                 let ks = both(alt);
-                if (!ks.length && row && header) ks = both(header[line.slice(0, m.index).split('|').length - 1] || '');
+                if (!ks.length && head) {
+                  const col = cells(line).findIndex(([a, b]) => m.index >= a && m.index < b);
+                  ks = both(head[col] || '');
+                }
                 if (!ks.length && label) ks = [label];
                 ks.forEach((k) => found.add(k));
               }
