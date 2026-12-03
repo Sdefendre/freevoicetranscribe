@@ -55,17 +55,40 @@ jobs:
             const kind = (s) => (String(s).match(/\b(before|after)\b/i) || [])[1]?.toLowerCase();
             const both = (s) => ['before', 'after'].filter((k) => new RegExp(`\\b${k}\\b`, 'i').test(s));
             const IMG = /!\[([^\]]*)\]\(\s*<?([^)\s>]*)|<img\b([^>]*)>/gi;
-            // Code is documentation, not a screenshot: drop comments, fenced blocks and inline code spans.
+            // Code is documentation, not a screenshot: drop comments, fenced blocks, indented
+            // code blocks and inline code spans.
             const visible = (body) => {
               const out = [];
               let fence;
+              let code = false;
+              let blank = true;
+              let list = false;
               for (const line of String(body || '').replace(/<!--[\s\S]*?-->/g, '').split(/\r?\n/)) {
                 const m = line.match(/^[ \t]*(`{3,}|~{3,})(.*)$/);
                 if (fence) {
                   if (m && m[1][0] === fence.ch && m[1].length >= fence.len && !m[2].trim()) fence = undefined;
                   continue;
                 }
-                if (m) { fence = { ch: m[1][0], len: m[1].length }; continue; }
+                if (m) { fence = { ch: m[1][0], len: m[1].length }; blank = false; continue; }
+                const indented = /^(?: {4}|\t)/.test(line);
+                if (!line.trim()) {
+                  blank = !code;
+                  out.push('');
+                  continue;
+                }
+                if (code && indented) continue;
+                if (code) code = false;
+                // A list item keeps its indented link definitions out of code-block treatment;
+                // indented image markdown stays code so a nested example cannot satisfy the gate.
+                const item = /^[ \t]*(?:[-*+]|\d{1,9}[.)])(?:[ \t]|$)/.test(line);
+                if (item) list = true;
+                else if (!indented) list = false;
+                const definition = /^[ \t]*(?:>[ \t]*)*\[[^\]]+\]:/.test(line);
+                if (indented && blank && !(list && definition)) {
+                  code = true;
+                  continue;
+                }
+                blank = false;
                 out.push(line.replace(/(`+)([^`\n]*?)\1/g, ''));
               }
               return out;
@@ -91,6 +114,23 @@ jobs:
               return cs.length > 0 && cs.every(([a, b]) => /^:?-+:?$/.test(line.slice(a, b).trim()));
             };
             const lines = visible(pr.body);
+            // Reference-style images: ![alt][id] resolves through a `[id]: url` definition line.
+            // Labels match case-insensitively with whitespace collapsed, and the first definition wins.
+            const refKey = (s) => String(s).toLowerCase().replace(/\s+/g, ' ').trim();
+            const refs = new Map();
+            const defs = new Set();
+            lines.forEach((line, i) => {
+              const m = line.match(/^[ \t]*(?:>[ \t]*)*\[([^\]]+)\]:\s*(?:<([^>]*)>|(\S+))/);
+              if (!m) return;
+              const key = refKey(m[1]);
+              if (!refs.has(key)) refs.set(key, m[2] ?? m[3]);
+              defs.add(i);
+            });
+            const withRefs = (line) =>
+              line.replace(/!\[([^\]]*)\](?:\[([^\]]*)\])?(?!\()/g, (img, alt, id) => {
+                const url = refs.get(refKey(id || alt));
+                return url ? `![${alt}](${url})` : img;
+              });
             // Header cells for every line of every table, so an image row can be matched to its column header.
             const headers = new Map();
             for (let i = 1; i < lines.length; i++) {
@@ -99,11 +139,11 @@ jobs:
               for (let j = i - 1; j < lines.length && (j === i - 1 || (lines[j].includes('|') && lines[j].trim())); j++) headers.set(j, head);
             }
             for (let i = 0; i < lines.length; i++) {
-              const line = lines[i];
+              const line = withRefs(lines[i]);
               const head = headers.get(i);
               const imgs = [...line.matchAll(IMG)];
               if (!imgs.length) {
-                if (!head && !/^[\s|:-]+$/.test(line) && /^\W*(\w+\W+){0,2}(before|after)\b/i.test(line)) label = kind(line);
+                if (!head && !defs.has(i) && !/^[\s|:-]+$/.test(line) && /^\W*(\w+\W+){0,2}(before|after)\b/i.test(line)) label = kind(line);
                 continue;
               }
               for (const m of imgs) {
