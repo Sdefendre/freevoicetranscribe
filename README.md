@@ -244,6 +244,8 @@ FreeVoiceTranscribe does not ship a prebuilt signed download. If you package it 
 
 ## Development
 
+The macOS [CI workflow](.github/workflows/ci.yml) runs the source checks with Python 3.11 and PortAudio.
+
 Install the development tools into the source environment:
 
 ```bash
