@@ -1728,6 +1728,9 @@ class StatusBarApp(rumps.App):
         )
         self._setup_item = rumps.MenuItem("Open Setup…", callback=self._open_setup)
         self._settings_item = rumps.MenuItem("Settings…", callback=self._open_settings)
+        self._feedback_item = rumps.MenuItem(
+            "Send Feedback", callback=self.open_feedback
+        )
         self._dismiss_item = rumps.MenuItem(
             "Dismiss Error", callback=self._dismiss_error
         )
@@ -1743,6 +1746,7 @@ class StatusBarApp(rumps.App):
             None,
             self._setup_item,
             self._settings_item,
+            self._feedback_item,
             self._dismiss_item,
             None,
             self._quit_item,
@@ -1828,7 +1832,7 @@ class StatusBarApp(rumps.App):
         self._coordinator.shutdown()
         rumps.quit_application()
 
-    def open_feedback(self) -> None:
+    def open_feedback(self, _sender=None) -> None:
         default_url = "https://github.com/Sdefendre/freevoicetranscribe/issues/new"
         settings = getattr(self._coordinator, "settings_store", None)
         url = None
