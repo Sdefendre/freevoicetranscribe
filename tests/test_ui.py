@@ -528,10 +528,18 @@ class NativeUITests(unittest.TestCase):
                     return FakeWorkspace()
 
         with patch("fvt.ui.AppKit", FakeAppKit):
-            app.open_feedback()
+            item = app.menu["Send Feedback"]
+            item.callback(item)
+            coordinator.settings_store = FakeSettingsStore(
+                "https://example.org/feedback"
+            )
+            item.callback(item)
         self.assertEqual(
             opened,
-            ["https://github.com/Sdefendre/freevoicetranscribe/issues/new"],
+            [
+                "https://github.com/Sdefendre/freevoicetranscribe/issues/new",
+                "https://example.org/feedback",
+            ],
         )
         app.hud._hide()
         app.setup_window._window.orderOut_(None)
