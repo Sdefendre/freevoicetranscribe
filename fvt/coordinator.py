@@ -865,6 +865,7 @@ class AppCoordinator:
             AppState.TRANSCRIBING,
             AppState.FILE_TRANSCRIBING,
             AppState.INSERTING,
+            AppState.ERROR,
             AppState.SHUTTING_DOWN,
         }:
             self._store.update(**self._writing_fields())

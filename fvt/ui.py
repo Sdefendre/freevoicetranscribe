@@ -409,6 +409,7 @@ class RecordingHUD(NSObject):
         self._snapshot = AppSnapshot()
         self._last_announcement = None
         self._observing_display_options = False
+        self._hud_idle = True
         return self
 
     @objc.python_method
@@ -505,6 +506,7 @@ class RecordingHUD(NSObject):
                 height=float(native_frame.size.height),
             )
         idle = snapshot.state in HUD_IDLE_STATES
+        self._hud_idle = idle
         frame = _hud_frame_for_screen(
             screen, compact=snapshot.state is not AppState.ERROR, idle=idle
         )
@@ -553,7 +555,7 @@ class RecordingHUD(NSObject):
         increase_contrast = _display_option(
             "accessibilityDisplayShouldIncreaseContrast"
         )
-        self._panel.setHasShadow_(not reduce_transparency)
+        self._panel.setHasShadow_(not self._hud_idle and not reduce_transparency)
         if self._view is not None:
             self._view.reduce_transparency = reduce_transparency
             self._view.increase_contrast = increase_contrast

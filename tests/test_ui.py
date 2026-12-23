@@ -247,6 +247,7 @@ class NativeUITests(unittest.TestCase):
         self.assertTrue(hud._panel.ignoresMouseEvents())
         self.assertEqual(hud._panel.frame().size.width, 44)
         self.assertEqual(hud._panel.frame().size.height, 10)
+        self.assertFalse(hud._panel.hasShadow())
         announce.assert_not_called()
         hud._hide()
 
