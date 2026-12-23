@@ -67,6 +67,8 @@ class SpeechModelCatalogTests(unittest.TestCase):
             # Config is fetched first so the large weights file can report most of the progress.
             self.assertEqual(downloaded[0], "config.json")
             self.assertGreaterEqual(len(progress), 2)
+            self.assertIn(0.02, progress)
+            self.assertNotIn(0.5, progress)
             self.assertEqual(progress[-1], 1.0)
 
     def test_progress_tqdm_supports_xet_reporter_and_initial_resume_offset(self):

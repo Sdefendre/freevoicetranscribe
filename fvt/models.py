@@ -113,7 +113,11 @@ def download_profile(
         local_dir = str(destination)
 
     files = (config_name, weights_name)
+    # The config file is tiny. Counting each file as half the download made
+    # the bar jump to 50% before the large weights file had started.
+    file_spans = (0.02, 0.98)
     completed = 0
+    finished = 0.0
     if on_progress is not None:
         on_progress(0.0)
 
@@ -127,8 +131,8 @@ def download_profile(
     for filename in files:
         tqdm_class = None
         if on_progress is not None:
-            start = completed / len(files)
-            span = 1.0 / len(files)
+            start = finished
+            span = file_spans[completed]
             tqdm_class = _progress_tqdm_class(on_progress, start=start, span=span)
         kwargs: dict[str, object] = {
             "repo_id": profile.repo_id,
@@ -143,9 +147,10 @@ def download_profile(
             # Older Hub clients and test doubles may not accept tqdm_class.
             kwargs.pop("tqdm_class", None)
             downloader(**kwargs)
+        finished += file_spans[completed]
         completed += 1
         if on_progress is not None:
-            on_progress(completed / len(files))
+            on_progress(min(1.0, finished))
 
 
 def _progress_tqdm_class(
