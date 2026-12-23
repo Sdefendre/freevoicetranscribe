@@ -957,6 +957,10 @@ class AppCoordinator:
             AppState.SHUTTING_DOWN,
         }:
             return
+        # The model can become ready before its last status event is handled.
+        # A hotkey press may already have left setup by then.
+        if self.transcriber.is_ready:
+            return
         text = "Preparing speech model"
         progress = None
         if isinstance(payload, dict):
@@ -1065,6 +1069,18 @@ class AppCoordinator:
         if not readiness.ready or not self._hotkey_started:
             self._refresh_readiness()
             return
+        if state is AppState.SETUP_REQUIRED:
+            # The menu refreshes once a second. The model can become ready
+            # before that refresh moves the app out of setup.
+            self._refresh_readiness()
+            state = self._store.snapshot.state
+            readiness = self._readiness()
+            if (
+                state is not AppState.IDLE
+                or not readiness.ready
+                or not self._hotkey_started
+            ):
+                return
         if state is AppState.ERROR:
             self._store.transition(
                 AppState.IDLE,
@@ -1132,14 +1148,30 @@ class AppCoordinator:
             return
         self._hands_free = False
         self.hotkey.set_recording_active(True)
-        self._store.transition(
-            AppState.RECORDING,
-            title="Listening",
-            detail=self._recording_detail(),
-            hands_free=False,
-            target_screen=target.screen,
-            error_action=None,
-        )
+        try:
+            self._store.transition(
+                AppState.RECORDING,
+                title="Listening",
+                detail=self._recording_detail(),
+                hands_free=False,
+                target_screen=target.screen,
+                error_action=None,
+            )
+        except Exception:
+            # The microphone is already open. Leaving it running would block
+            # the next recording and keep the input device busy.
+            self.hotkey.set_recording_active(False)
+            try:
+                self.audio.cancel()
+            except Exception as exc:
+                self._logger.warning(
+                    "Recording cleanup after a failed start failed: %s",
+                    type(exc).__name__,
+                )
+            self._target = None
+            self._selected_text = ""
+            self._require_selection_match = False
+            raise
         self._publish()
 
     def _audio_level(self, samples: np.ndarray) -> None:
