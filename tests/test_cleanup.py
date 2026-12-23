@@ -62,6 +62,10 @@ class CleanupResultTests(unittest.TestCase):
     def test_extract_cleaned_text_strips_fences_and_quotes(self):
         self.assertEqual(extract_cleaned_text("```\nHello there.\n```"), "Hello there.")
         self.assertEqual(extract_cleaned_text('"Hello there."'), "Hello there.")
+        self.assertEqual(
+            extract_cleaned_text('"Yes," he said. "No."'),
+            '"Yes," he said. "No."',
+        )
         self.assertEqual(extract_cleaned_text("  "), "")
 
     def test_write_mode_rejects_rambling_expansions(self):

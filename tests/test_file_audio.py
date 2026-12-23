@@ -188,6 +188,18 @@ class FileAudioTests(unittest.TestCase):
                     )
             process.terminate.assert_called()
 
+    def test_empty_wav_raises_audio_file_error_not_eof_error(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            path = root / "empty.wav"
+            path.write_bytes(b"")
+            with patch(
+                "fvt.file_audio.convert_with_afconvert",
+                side_effect=AudioFileError("could not convert"),
+            ):
+                with self.assertRaises(AudioFileError):
+                    load_mono_16k(path, temp_dir=root / "tmp")
+
     def test_truncated_odd_byte_wav_raises_audio_file_error_not_value_error(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)

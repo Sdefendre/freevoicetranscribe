@@ -109,7 +109,12 @@ def extract_cleaned_text(raw: str) -> str:
         if lines and lines[-1].strip() == "```":
             lines = lines[:-1]
         text = "\n".join(lines).strip()
-    if len(text) >= 2 and text[0] == text[-1] and text[0] in {'"', "'"}:
+    if (
+        len(text) >= 2
+        and text[0] == text[-1]
+        and text[0] in {'"', "'"}
+        and text[0] not in text[1:-1]
+    ):
         text = text[1:-1].strip()
     return text
 

@@ -310,7 +310,7 @@ def _load_pcm_wav(path: Path) -> np.ndarray | None:
             channels = source.getnchannels()
             rate = source.getframerate()
             payload = source.readframes(source.getnframes())
-    except (OSError, wave.Error):
+    except (OSError, EOFError, wave.Error):
         return None
 
     if channels not in {1, 2} or rate <= 0:
