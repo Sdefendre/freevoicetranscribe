@@ -70,23 +70,85 @@ _LEADING_ELISIONS = frozenset(
 )
 # A nested quote can close after sentence punctuation, as in 'hello.'
 _QUOTE_CLOSE_PUNCTUATION = frozenset(".!?,;:")
-# Words that usually sit outside a quotation, as in 'was' please.
-_AFTER_QUOTE_WORDS = frozenset(
+# Words that usually sit outside a quotation, as in 'was' please or 'Yes' is fine.
+_QUOTE_BOUNDARY_WORDS = frozenset(
     {
+        "a",
         "again",
+        "am",
+        "an",
+        "and",
+        "are",
+        "as",
+        "at",
+        "be",
+        "because",
+        "been",
+        "being",
+        "but",
+        "by",
+        "can",
+        "could",
+        "did",
+        "do",
+        "does",
+        "for",
+        "from",
+        "had",
+        "has",
+        "have",
+        "he",
         "here",
+        "i",
+        "if",
+        "in",
         "instead",
+        "is",
+        "it",
         "later",
+        "may",
+        "mean",
+        "means",
+        "might",
+        "must",
+        "nor",
+        "not",
         "now",
+        "of",
+        "on",
         "once",
+        "or",
         "please",
+        "said",
+        "say",
+        "says",
+        "shall",
+        "she",
+        "should",
+        "so",
+        "than",
+        "that",
+        "the",
         "then",
         "there",
+        "they",
+        "this",
+        "to",
         "today",
         "tomorrow",
         "tonight",
         "too",
+        "was",
+        "we",
+        "were",
+        "when",
+        "while",
+        "will",
+        "with",
+        "would",
         "yesterday",
+        "yet",
+        "you",
     }
 )
 
@@ -221,42 +283,15 @@ def _is_apostrophe(text: str, index: int, *, wrapper: bool) -> bool:
     return token.lower() in _LEADING_ELISIONS
 
 
-def _quotes_are_balanced(text: str, quote: str) -> bool:
-    index = 0
-    while index < len(text):
-        if text[index] != quote or (
-            quote == "'" and _is_apostrophe(text, index, wrapper=False)
-        ):
-            index += 1
-            continue
-        if _opens_quote(text, index) or index == 0:
-            close = _closing_quote_index(text, index, quote)
-            if close is None:
-                # A final possessive apostrophe is not an unmatched quote.
-                if (
-                    quote == "'"
-                    and index == len(text) - 1
-                    and _trailing_apostrophe(text, index)
-                    and not _word_opened_by_quote(text, index)
-                ):
-                    return True
-                return False
-            index = close + 1
-            continue
-        if (
-            quote == "'"
-            and _trailing_apostrophe(text, index)
-            and not _word_opened_by_quote(text, index)
-        ):
-            index += 1
-            continue
-        return False
-    return True
-
-
-def _apostrophe_closes_later(text: str, index: int, quote: str) -> bool:
-    """Return True when this apostrophe is possessive and a later quote closes."""
-    return not _quotes_are_balanced(text[index + 1 :], quote)
+def _word_after_apostrophe(text: str, index: int) -> str:
+    """Return the next word after an apostrophe, without surrounding punctuation."""
+    rest = text[index + 1 :].lstrip()
+    letters = []
+    for char in rest:
+        if not char.isalnum():
+            break
+        letters.append(char)
+    return "".join(letters).lower()
 
 
 def _possessive_wrapper_continues(text: str, index: int) -> bool:
@@ -265,11 +300,11 @@ def _possessive_wrapper_continues(text: str, index: int) -> bool:
     while word_start > 0 and text[word_start].isalnum():
         word_start -= 1
     word = text[word_start + 1 : index]
-    # A quoted reply such as 'yes' please' is not a possessive phrase.
+    # A quoted reply such as 'Yes' please' is not a possessive phrase.
     if not word[:1].isupper() or not word.lower().endswith("s") or text[-1] != "'":
         return False
-    rest = text[index + 1 : -1].strip()
-    return bool(rest) and " " not in rest and rest.isalnum()
+    next_word = _word_after_apostrophe(text, index)
+    return bool(next_word) and next_word not in _QUOTE_BOUNDARY_WORDS
 
 
 def _nested_single_quote_close(text: str, open_index: int) -> int | None:
@@ -326,11 +361,8 @@ def _closing_quote_index(text: str, open_index: int, quote: str) -> int | None:
                     index += 1
                     continue
             # 'James' book' opens with a quote, so an early apostrophe may be
-            # possessive. 'hello' closes as soon as that quoted word ends.
-            if index != len(text) - 1 and (
-                _apostrophe_closes_later(text, index, quote)
-                or _possessive_wrapper_continues(text, index)
-            ):
+            # possessive. 'Yes' and 'hello' close as soon as that quoted word ends.
+            if index != len(text) - 1 and _possessive_wrapper_continues(text, index):
                 index += 1
                 continue
         return index
@@ -370,9 +402,10 @@ def _restore_possessive_closer(original: str, unwrapped: str) -> str:
             and word.lower().endswith("s")
         ):
             rest = unwrapped[end + 1 :].strip()
-            next_word = rest[:-1].strip().split(" ", 1)[0].lower() if rest else ""
+            next_word = _word_after_apostrophe(unwrapped, end)
             if rest and rest[-1] in _QUOTE_CLOSE_PUNCTUATION and "'" not in rest:
-                if next_word and next_word not in _AFTER_QUOTE_WORDS:
+                # 'James' book lost its closer. 'class' and did not.
+                if next_word and next_word not in _QUOTE_BOUNDARY_WORDS:
                     return unwrapped + "'"
         index = max(end, index + 1)
     return unwrapped
