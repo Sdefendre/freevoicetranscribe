@@ -55,9 +55,9 @@ Homebrew Python 3.11 is the recommended release-build interpreter. Static or sta
 
 ## Supported languages
 
-Both local models are multilingual. The app does not enforce a single language, so you can speak the supported languages in the same vocabulary without changing a setting. Choose **Fast** or **Accurate** in **Settings…** or the setup window. Accurate stays the default.
+**Fast** uses Whisper `small`, which is multilingual. **Accurate** uses `distil-large-v3`, which is an English model. The app does not add its own language lock. Choose **Fast** or **Accurate** in **Settings…** or the setup window. Accurate stays the default.
 
-Commonly supported languages include:
+With **Fast**, commonly supported languages include:
 
 - English
 - Spanish
@@ -72,7 +72,7 @@ Commonly supported languages include:
 - Korean
 - Chinese
 
-For best results, use a natural pace and clearly separate sentences or phrases. Punctuation is optional for personal use.
+**Accurate** is meant for English speech. For best results, use a natural pace and clearly separate sentences or phrases. Punctuation is optional for personal use.
 
 ### Speech models
 
@@ -161,7 +161,7 @@ If the issue persists, use **Send Feedback** in the menu bar.
 - **Transcribe audio file…** reads the file you chose on this Mac. Temporary converted copies are deleted after transcription. The original file is not changed or uploaded.
 - Exactly one transcript is persisted locally for recovery. A newer transcript replaces it; there is no history.
 - Automatic insertion temporarily stages text on the clipboard. The previous clipboard is restored only if no other app changed it, so newer clipboard contents are preserved.
-- The app captures the original process and exact focused editable Accessibility element. It verifies both again before insertion and fails closed rather than typing into another field.
+- The app captures the original app and, when macOS exposes it, the focused editable field. It checks that same app again before insertion. If a field was captured, it also checks that the same field is still focused. If macOS does not expose a field, the app pastes into the original app.
 - If verification or insertion fails, the transcript is copied to the clipboard. If copying also fails, it remains available from the menu bar.
 - Rotating diagnostics contain event and error types, never transcript text.
 
@@ -188,7 +188,7 @@ Application directories are created with private permissions when the filesystem
 
 ## Feedback and bug reports
 
-Use **Send Feedback** in the menu bar. It opens a prefilled GitHub issue with your app version and a short bug report form. You can also open issues directly at https://github.com/Sdefendre/freevoicetranscribe/issues/new.
+Use **Send Feedback** in the menu bar. It opens the GitHub new-issue page. You can also open issues directly at https://github.com/Sdefendre/freevoicetranscribe/issues/new.
 
 ## Build a local macOS app (optional)
 
