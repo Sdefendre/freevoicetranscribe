@@ -152,12 +152,21 @@ class AudioRecorder:
     ) -> None:
         """Open the input stream before reporting success to the coordinator."""
         with self._lock:
-            if self._session is not None:
-                raise AudioError(
-                    "The previous recording has not finished cleaning up"
-                    if self._session.stop_requested.is_set()
-                    else "A recording is already active"
-                )
+            session = self._session
+            if session is not None:
+                thread = session.thread
+                worker_finished = thread is None or not thread.is_alive()
+                # A stop or cancel can time out while the device is still
+                # blocked. Once that worker has exited, the leftover session
+                # must not keep the microphone closed until the app restarts.
+                if session.stop_requested.is_set() and worker_finished:
+                    self._session = None
+                else:
+                    raise AudioError(
+                        "The previous recording has not finished cleaning up"
+                        if session.stop_requested.is_set()
+                        else "A recording is already active"
+                    )
             session = _CaptureSession(on_level=on_level, on_limit=on_limit)
             session.thread = threading.Thread(
                 target=self._record_loop,

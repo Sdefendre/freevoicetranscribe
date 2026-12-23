@@ -110,6 +110,33 @@ class AudioRecorderTests(unittest.TestCase):
             self.assertTrue(recorder.cancel())
             self.assertFalse(recorder.is_stopping)
 
+    def test_start_recovers_after_a_timed_out_stop_finishes_later(self):
+        with tempfile.TemporaryDirectory() as temp:
+            audio_api = FakePyAudio()
+            audio_api.stream = BlockingStream()
+            recorder = AudioRecorder(
+                Path(temp),
+                pa_factory=lambda: audio_api,
+                stop_timeout=0.01,
+                abort_timeout=0.01,
+            )
+            recorder.start()
+            with self.assertRaisesRegex(AudioError, "still stopping"):
+                recorder.stop()
+            with self.assertRaisesRegex(AudioError, "previous recording"):
+                recorder.start()
+
+            audio_api.stream.release.set()
+            recorder._session.thread.join(1.0)
+            self.assertFalse(recorder._session.thread.is_alive())
+
+            audio_api.stream = FakeStream()
+            recorder.start()
+            time.sleep(0.01)
+            captured = recorder.stop()
+            self.assertGreater(captured.duration_seconds, 0)
+            captured.cleanup()
+
     def test_input_device_name_queries_configured_index_and_terminates_pyaudio(self):
         created = []
 
