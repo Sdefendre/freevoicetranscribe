@@ -1,4 +1,6 @@
+import importlib
 import tempfile
+import threading
 import time
 import unittest
 from pathlib import Path
@@ -12,6 +14,7 @@ from fvt.cleanup import (
     extract_cleaned_text,
     generation_hit_token_cap,
     is_plausible_cleanup,
+    use_thread_local_stream,
 )
 from fvt.storage import AppPaths
 
@@ -213,6 +216,59 @@ class LocalTextCleanerTests(unittest.TestCase):
                 service.prepare(allow_download=True, timeout_seconds=0.15)
             self.assertLess(time.monotonic() - started, 1.0)
             self.assertEqual(downloads[0][1], DEFAULT_WRITING_MODEL_REVISION)
+
+    def test_thread_local_stream_replaces_import_time_stream(self):
+        class FakeStream:
+            pass
+
+        class FakeCore:
+            def default_device(self):
+                return "cpu"
+
+            def new_thread_local_stream(self, device):
+                self.device = device
+                return FakeStream()
+
+        class FakeGenerate:
+            generation_stream = object()
+
+        core = FakeCore()
+        module = FakeGenerate()
+        self.assertTrue(use_thread_local_stream(module, core))
+        self.assertIsInstance(module.generation_stream, FakeStream)
+        self.assertEqual(core.device, "cpu")
+
+    def test_thread_local_stream_is_skipped_when_mlx_cannot_make_one(self):
+        class FakeCore:
+            pass
+
+        class FakeGenerate:
+            generation_stream = "original"
+
+        module = FakeGenerate()
+        self.assertFalse(use_thread_local_stream(module, FakeCore()))
+        self.assertEqual(module.generation_stream, "original")
+
+    def test_worker_thread_can_use_the_writing_model_stream(self):
+        try:
+            import mlx.core as mx
+
+            generate = importlib.import_module("mlx_lm.generate")
+        except ImportError:
+            self.skipTest("mlx and mlx-lm are not installed")
+        errors = []
+
+        def run() -> None:
+            try:
+                with mx.stream(generate.generation_stream):
+                    mx.eval(mx.ones((2,)) + 1)
+            except Exception as exc:
+                errors.append(exc)
+
+        worker = threading.Thread(target=run)
+        worker.start()
+        worker.join()
+        self.assertEqual(errors, [])
 
     def test_zero_byte_weight_file_is_not_considered_present(self):
         with tempfile.TemporaryDirectory() as temp:

@@ -6,6 +6,7 @@ the user chooses Write or Command, and it never sends text off the Mac.
 
 from __future__ import annotations
 
+import importlib
 import logging
 import threading
 import time
@@ -31,6 +32,11 @@ try:
     from mlx_lm.sample_utils import make_sampler as mlx_make_sampler
 except ImportError:  # pragma: no cover - older mlx-lm builds omit this helper
     mlx_make_sampler = None
+
+try:
+    import mlx.core as mlx_core
+except ImportError:  # pragma: no cover - present after the runtime install
+    mlx_core = None
 
 # Apache-2.0 Qwen instruct model, 4-bit MLX build, about 1 GB on disk.
 DEFAULT_WRITING_MODEL = "mlx-community/Qwen2.5-1.5B-Instruct-4bit"
@@ -243,6 +249,27 @@ def _default_download(
         revision=revision,
         local_dir=str(destination),
     )
+
+
+def use_thread_local_stream(generate_module, core) -> bool:
+    """Let the writing model run on whichever thread asks for text.
+
+    mlx-lm 0.30.7 creates one MLX stream when it is imported, and current MLX
+    only lets the importing thread use it. The app imports on the main thread
+    and generates on a worker, so every call would fail. Newer mlx-lm releases
+    make this same replacement themselves.
+    """
+    make_stream = getattr(core, "new_thread_local_stream", None)
+    if make_stream is None or not hasattr(generate_module, "generation_stream"):
+        return False
+    generate_module.generation_stream = make_stream(core.default_device())
+    return True
+
+
+if mlx_generate is not None and mlx_core is not None:
+    # ``mlx_lm.generate`` names both a module and a function; import_module is
+    # the unambiguous way to reach the module.
+    use_thread_local_stream(importlib.import_module("mlx_lm.generate"), mlx_core)
 
 
 def _default_load(model_dir: str) -> tuple[object, object]:
