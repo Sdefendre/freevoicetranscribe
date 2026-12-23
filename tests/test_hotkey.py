@@ -89,6 +89,25 @@ class HotkeyTests(unittest.TestCase):
         self.assertIsNotNone(space_event)
         self.assertIsNotNone(escape_event)
 
+    def test_missed_release_does_not_swallow_the_next_ordinary_space(self):
+        listener = FnListener(lambda: None, lambda: None, lambda: None, lambda: None)
+        listener._dispatch = lambda _action: None
+        listener._key_down = True
+        listener.set_recording_active(True)
+
+        hidden_down, _event = self._key_event(listener, SPACE_KEYCODE, repeat=False)
+        self.assertIsNone(hidden_down)
+
+        # The matching release never reached the tap, then recording ended.
+        listener.set_recording_active(False)
+        listener._key_down = False
+        later_down, later_event = self._key_event(listener, SPACE_KEYCODE, repeat=False)
+        later_up, up_event = self._key_event(
+            listener, SPACE_KEYCODE, repeat=False, key_up=True
+        )
+        self.assertIs(later_down, later_event)
+        self.assertIs(later_up, up_event)
+
     def test_start_waits_for_run_loop_health_and_stop_is_bounded(self):
         listener = FnListener(
             lambda: None,

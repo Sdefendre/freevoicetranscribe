@@ -182,6 +182,8 @@ class FnListener:
             if keycode in self._swallowed_keys:
                 return None
             return event
+        # A new press means the earlier hidden release never arrived.
+        self._swallowed_keys.discard(keycode)
         if (
             self._recording_active
             and self._key_down
