@@ -151,6 +151,75 @@ _QUOTE_BOUNDARY_WORDS = frozenset(
         "you",
     }
 )
+# Verbs and adverbs that usually sit outside a quotation, as in 'Yes' works.
+_QUOTE_FOLLOWING_WORDS = frozenset(
+    {
+        "actually",
+        "already",
+        "also",
+        "always",
+        "appears",
+        "asked",
+        "asks",
+        "became",
+        "become",
+        "becomes",
+        "began",
+        "begins",
+        "brought",
+        "called",
+        "calls",
+        "came",
+        "comes",
+        "certainly",
+        "definitely",
+        "exactly",
+        "feels",
+        "felt",
+        "finds",
+        "found",
+        "gets",
+        "goes",
+        "got",
+        "help",
+        "helps",
+        "indeed",
+        "just",
+        "keeps",
+        "kept",
+        "knows",
+        "left",
+        "likes",
+        "looks",
+        "made",
+        "makes",
+        "maybe",
+        "needs",
+        "never",
+        "often",
+        "perhaps",
+        "probably",
+        "really",
+        "remains",
+        "said",
+        "seems",
+        "shows",
+        "soon",
+        "sounds",
+        "starts",
+        "still",
+        "surely",
+        "takes",
+        "tells",
+        "travels",
+        "tries",
+        "wants",
+        "went",
+        "works",
+        "wrote",
+    }
+)
+_LINKING_WORDS = frozenset({"is", "was", "are", "were", "be", "of"})
 
 WRITE_SYSTEM_PROMPT = """You edit dictated speech into written text.
 Remove filler words such as um, uh, like, you know, and I mean.
@@ -283,15 +352,61 @@ def _is_apostrophe(text: str, index: int, *, wrapper: bool) -> bool:
     return token.lower() in _LEADING_ELISIONS
 
 
-def _word_after_apostrophe(text: str, index: int) -> str:
-    """Return the next word after an apostrophe, without surrounding punctuation."""
+def _token_after_apostrophe(text: str, index: int) -> str:
+    """Return the next token after an apostrophe, keeping an internal hyphen."""
     rest = text[index + 1 :].lstrip()
     letters = []
-    for char in rest:
-        if not char.isalnum():
-            break
-        letters.append(char)
-    return "".join(letters).lower()
+    for offset, char in enumerate(rest):
+        if char.isalnum():
+            letters.append(char)
+            continue
+        if (
+            char == "-"
+            and letters
+            and offset + 1 < len(rest)
+            and rest[offset + 1].isalnum()
+        ):
+            letters.append(char)
+            continue
+        break
+    return "".join(letters)
+
+
+def _word_after_token(text: str, index: int, token: str) -> str:
+    """Return the word that follows token after an apostrophe."""
+    rest = text[index + 1 :].lstrip()
+    if rest.lower().startswith(token.lower()):
+        rest = rest[len(token) :]
+    return _token_after_apostrophe(" " + rest, 0).lower()
+
+
+def _possessive_phrase_continues(text: str, index: int) -> bool:
+    """Return True when the apostrophe belongs to a possessive phrase."""
+    token = _token_after_apostrophe(text, index)
+    if not token:
+        return False
+    next_word = token.lower()
+    # in-laws, to-do, and now-famous are nouns, not the short words in or to.
+    if "-" in next_word:
+        return True
+    following = _word_after_token(text, index, token)
+    # James' will is clear. James' can of soup. Not James' will help.
+    if next_word in {"will", "can"} and following in _LINKING_WORDS:
+        return True
+    # James' and Mary's house keeps going. 'Yes' and no does not.
+    if next_word == "and":
+        rest = text[index + 1 :].lstrip()
+        after_and = rest[3:].lstrip() if rest.lower().startswith("and") else ""
+        partner = _token_after_apostrophe(" " + after_and, 0)
+        partner_end = len(partner)
+        return (
+            bool(partner)
+            and partner_end < len(after_and)
+            and after_and[partner_end] == "'"
+        )
+    if next_word in _QUOTE_BOUNDARY_WORDS or next_word in _QUOTE_FOLLOWING_WORDS:
+        return False
+    return True
 
 
 def _possessive_wrapper_continues(text: str, index: int) -> bool:
@@ -303,8 +418,7 @@ def _possessive_wrapper_continues(text: str, index: int) -> bool:
     # A quoted reply such as 'Yes' please' is not a possessive phrase.
     if not word[:1].isupper() or not word.lower().endswith("s") or text[-1] != "'":
         return False
-    next_word = _word_after_apostrophe(text, index)
-    return bool(next_word) and next_word not in _QUOTE_BOUNDARY_WORDS
+    return _possessive_phrase_continues(text, index)
 
 
 def _nested_single_quote_close(text: str, open_index: int) -> int | None:
@@ -402,10 +516,9 @@ def _restore_possessive_closer(original: str, unwrapped: str) -> str:
             and word.lower().endswith("s")
         ):
             rest = unwrapped[end + 1 :].strip()
-            next_word = _word_after_apostrophe(unwrapped, end)
             if rest and rest[-1] in _QUOTE_CLOSE_PUNCTUATION and "'" not in rest:
-                # 'James' book lost its closer. 'class' and did not.
-                if next_word and next_word not in _QUOTE_BOUNDARY_WORDS:
+                # 'James' book lost its closer. 'Yes' works did not.
+                if _possessive_phrase_continues(unwrapped, end):
                     return unwrapped + "'"
         index = max(end, index + 1)
     return unwrapped
