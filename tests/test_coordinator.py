@@ -614,6 +614,21 @@ class CoordinatorIntegrationTests(unittest.TestCase):
         wait_for(lambda: self.coordinator.snapshot.state is AppState.IDLE)
         self.assertEqual(self.inserter.inserted[0][0], "hello world")
 
+    def test_writing_model_status_does_not_replace_an_error(self):
+        self.inserter.target = None
+        self.coordinator.fn_press()
+        wait_for(lambda: self.coordinator.snapshot.state is AppState.ERROR)
+        title = self.coordinator.snapshot.title
+        detail = self.coordinator.snapshot.detail
+        self.coordinator.submit(
+            EventType.WRITING_MODEL_STATUS,
+            (self.coordinator._writing_prepare_id, "Downloading writing model"),
+        )
+        time.sleep(0.05)
+        self.assertEqual(self.coordinator.snapshot.state, AppState.ERROR)
+        self.assertEqual(self.coordinator.snapshot.title, title)
+        self.assertEqual(self.coordinator.snapshot.detail, detail)
+
     def test_refresh_setup_preserves_error_state_while_ready(self):
         self.inserter.target = None
         self.coordinator.fn_press()
