@@ -63,8 +63,16 @@ class CleanupResultTests(unittest.TestCase):
         self.assertEqual(extract_cleaned_text("```\nHello there.\n```"), "Hello there.")
         self.assertEqual(extract_cleaned_text('"Hello there."'), "Hello there.")
         self.assertEqual(
+            extract_cleaned_text("'Don't forget the meeting.'"),
+            "Don't forget the meeting.",
+        )
+        self.assertEqual(
             extract_cleaned_text('"Yes," he said. "No."'),
             '"Yes," he said. "No."',
+        )
+        self.assertEqual(
+            extract_cleaned_text("'Yes,' he said. 'No.'"),
+            "'Yes,' he said. 'No.'",
         )
         self.assertEqual(extract_cleaned_text("  "), "")
 

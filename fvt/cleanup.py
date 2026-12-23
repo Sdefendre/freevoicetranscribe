@@ -99,6 +99,29 @@ def build_messages(
     ]
 
 
+def _inner_quote_is_apostrophe(text: str, index: int) -> bool:
+    before = text[index - 1] if index else ""
+    after = text[index + 1] if index + 1 < len(text) else ""
+    return before.isalpha() or after.isalpha()
+
+
+def _unwrap_matching_quotes(text: str) -> str:
+    """Remove wrapping quotes, but keep quotes that belong to the sentence."""
+    if len(text) < 2 or text[0] != text[-1] or text[0] not in {'"', "'"}:
+        return text
+    quote = text[0]
+    inner = text[1:-1]
+    if quote in inner:
+        # A double quote inside means these marks are part of the reply.
+        # A single quote inside can be an apostrophe, as in Don't.
+        if quote != "'" or any(
+            char == "'" and not _inner_quote_is_apostrophe(inner, index)
+            for index, char in enumerate(inner)
+        ):
+            return text
+    return inner.strip()
+
+
 def extract_cleaned_text(raw: str) -> str:
     """Strip common model wrappers without changing the words."""
     text = str(raw or "").strip()
@@ -109,14 +132,7 @@ def extract_cleaned_text(raw: str) -> str:
         if lines and lines[-1].strip() == "```":
             lines = lines[:-1]
         text = "\n".join(lines).strip()
-    if (
-        len(text) >= 2
-        and text[0] == text[-1]
-        and text[0] in {'"', "'"}
-        and text[0] not in text[1:-1]
-    ):
-        text = text[1:-1].strip()
-    return text
+    return _unwrap_matching_quotes(text)
 
 
 def is_plausible_cleanup(original: str, cleaned: str, *, mode: str) -> bool:
