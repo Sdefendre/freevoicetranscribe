@@ -957,6 +957,10 @@ class AppCoordinator:
             AppState.SHUTTING_DOWN,
         }:
             return
+        # The model can become ready before its last status event is handled.
+        # A hotkey press may already have left setup by then.
+        if self.transcriber.is_ready:
+            return
         text = "Preparing speech model"
         progress = None
         if isinstance(payload, dict):
