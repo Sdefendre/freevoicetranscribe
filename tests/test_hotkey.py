@@ -5,6 +5,7 @@ from unittest.mock import patch
 import Quartz
 
 from fvt.hotkey import (
+    ESCAPE_KEYCODE,
     F13_KEYCODE,
     FN_FLAG,
     LEFT_CONTROL_FLAG,
@@ -43,6 +44,69 @@ class HotkeyTests(unittest.TestCase):
         _event, result, actions = self._space_event(listener, active=True)
         self.assertIsNone(result)
         self.assertEqual(actions, ["hands_free"])
+
+    def _key_event(self, listener, keycode, *, repeat, key_up=False):
+        def field(_event, requested):
+            if requested == Quartz.kCGKeyboardEventAutorepeat:
+                return 1 if repeat else 0
+            return keycode
+
+        event = object()
+        event_type = Quartz.kCGEventKeyUp if key_up else Quartz.kCGEventKeyDown
+        with patch.object(Quartz, "CGEventGetIntegerValueField", side_effect=field):
+            return listener._callback(None, event_type, event, None), event
+
+    def test_held_space_and_escape_stay_out_of_the_focused_app(self):
+        listener = FnListener(lambda: None, lambda: None, lambda: None, lambda: None)
+        actions = []
+        listener._dispatch = actions.append
+        listener._key_down = True
+        listener.set_recording_active(True)
+
+        space_down, space_event = self._key_event(listener, SPACE_KEYCODE, repeat=False)
+        space_repeat, _event = self._key_event(listener, SPACE_KEYCODE, repeat=True)
+        listener.set_recording_active(False)
+        space_up, _event = self._key_event(
+            listener, SPACE_KEYCODE, repeat=False, key_up=True
+        )
+        self.assertIsNone(space_down)
+        self.assertIsNone(space_repeat)
+        self.assertIsNone(space_up)
+        self.assertEqual(actions, ["hands_free"])
+
+        listener.set_recording_active(True)
+        escape_down, _event = self._key_event(listener, ESCAPE_KEYCODE, repeat=False)
+        escape_repeat, escape_event = self._key_event(
+            listener, ESCAPE_KEYCODE, repeat=True
+        )
+        escape_up, _event = self._key_event(
+            listener, ESCAPE_KEYCODE, repeat=False, key_up=True
+        )
+        self.assertIsNone(escape_down)
+        self.assertIsNone(escape_repeat)
+        self.assertIsNone(escape_up)
+        self.assertEqual(actions, ["hands_free", "cancel"])
+        self.assertIsNotNone(space_event)
+        self.assertIsNotNone(escape_event)
+
+    def test_missed_release_does_not_swallow_the_next_ordinary_space(self):
+        listener = FnListener(lambda: None, lambda: None, lambda: None, lambda: None)
+        listener._dispatch = lambda _action: None
+        listener._key_down = True
+        listener.set_recording_active(True)
+
+        hidden_down, _event = self._key_event(listener, SPACE_KEYCODE, repeat=False)
+        self.assertIsNone(hidden_down)
+
+        # The matching release never reached the tap, then recording ended.
+        listener.set_recording_active(False)
+        listener._key_down = False
+        later_down, later_event = self._key_event(listener, SPACE_KEYCODE, repeat=False)
+        later_up, up_event = self._key_event(
+            listener, SPACE_KEYCODE, repeat=False, key_up=True
+        )
+        self.assertIs(later_down, later_event)
+        self.assertIs(later_up, up_event)
 
     def test_start_waits_for_run_loop_health_and_stop_is_bounded(self):
         listener = FnListener(

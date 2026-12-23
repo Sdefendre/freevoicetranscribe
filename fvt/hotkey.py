@@ -68,6 +68,7 @@ class FnListener:
 
         self._key_down = False
         self._recording_active = False
+        self._swallowed_keys: set[int] = set()
         self._events: queue.Queue[str | None] = queue.Queue()
         self._worker_thread: threading.Thread | None = None
         self._tap_thread: threading.Thread | None = None
@@ -165,22 +166,35 @@ class FnListener:
             if not is_repeat:
                 self._set_key_down(event_type == Quartz.kCGEventKeyDown)
             return None
+        if event_type == Quartz.kCGEventKeyUp:
+            # A key we hid on the way down must stay hidden on the way up,
+            # even if recording already ended.
+            if keycode in self._swallowed_keys:
+                self._swallowed_keys.discard(keycode)
+                return None
+            return event
         if event_type != Quartz.kCGEventKeyDown:
             return event
         is_repeat = Quartz.CGEventGetIntegerValueField(
             event, Quartz.kCGKeyboardEventAutorepeat
         )
         if is_repeat:
+            if keycode in self._swallowed_keys:
+                return None
             return event
+        # A new press means the earlier hidden release never arrived.
+        self._swallowed_keys.discard(keycode)
         if (
             self._recording_active
             and self._key_down
             and keycode == SPACE_KEYCODE
             and self.on_fn_space
         ):
+            self._swallowed_keys.add(keycode)
             self._dispatch("hands_free")
             return None
         if self._recording_active and keycode == ESCAPE_KEYCODE and self.on_cancel:
+            self._swallowed_keys.add(keycode)
             self._dispatch("cancel")
             return None
         return event
@@ -324,6 +338,7 @@ class FnListener:
                 for thread in (self._tap_thread, self._worker_thread)
             )
             self._key_down = False
+            self._swallowed_keys.clear()
             self._running.clear()
             if stopped:
                 self._run_loop = None
