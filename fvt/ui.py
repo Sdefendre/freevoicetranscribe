@@ -1714,8 +1714,11 @@ class StatusBarApp(rumps.App):
         self._mode_dictate = rumps.MenuItem("Dictate", callback=self._set_mode_dictate)
         self._mode_write = rumps.MenuItem("Write", callback=self._set_mode_write)
         self._mode_command = rumps.MenuItem("Command", callback=self._set_mode_command)
-        self._mode_item = rumps.MenuItem(
-            "Mode", [self._mode_dictate, self._mode_write, self._mode_command]
+        # rumps treats the second MenuItem argument as the click callback.
+        # A submenu has to be added after the item exists.
+        self._mode_item = rumps.MenuItem("Mode")
+        self._mode_item.update(
+            [self._mode_dictate, self._mode_write, self._mode_command]
         )
         self._copy_item = rumps.MenuItem(
             "Copy Last Transcript", callback=self._copy_last
