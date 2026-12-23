@@ -498,6 +498,11 @@ class NativeUITests(unittest.TestCase):
 
         coordinator.settings_store = FakeSettingsStore("file:///Applications/Calc.app")
         app = StatusBarApp(coordinator)
+        mode_menu = app.menu["Mode"]
+        self.assertEqual(
+            [str(mode_menu[title].title) for title in ("Dictate", "Write", "Command")],
+            ["Dictate", "Write", "Command"],
+        )
         ready = Readiness(
             microphone=PermissionState.GRANTED,
             accessibility=PermissionState.GRANTED,
