@@ -86,6 +86,18 @@ class CleanupResultTests(unittest.TestCase):
             extract_cleaned_text("'The dogs' bowls are full.'"),
             "The dogs' bowls are full.",
         )
+        self.assertEqual(
+            extract_cleaned_text("'James' book is here.'"),
+            "James' book is here.",
+        )
+        self.assertEqual(
+            extract_cleaned_text("'Say 'hello' please.'"),
+            "Say 'hello' please.",
+        )
+        self.assertEqual(
+            extract_cleaned_text('"She said "hello"."'),
+            'She said "hello".',
+        )
         self.assertEqual(extract_cleaned_text("  "), "")
 
     def test_write_mode_rejects_rambling_expansions(self):

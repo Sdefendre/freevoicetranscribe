@@ -99,44 +99,84 @@ def build_messages(
     ]
 
 
-def _word_starts_with_quote(text: str, index: int) -> bool:
-    cursor = index - 1
-    while cursor >= 0 and text[cursor].isalnum():
-        cursor -= 1
-    return cursor >= 0 and text[cursor] == "'"
-
-
-def _single_quote_is_apostrophe(text: str, index: int) -> bool:
+def _is_in_word_apostrophe(text: str, index: int) -> bool:
     before = text[index - 1] if index else ""
     after = text[index + 1] if index + 1 < len(text) else ""
-    if before.isalnum() and after.isalnum():
-        return True
-    # '90s, 'tis, and 'em start with an apostrophe and are not quoted words.
-    if not before.isalnum() and after.isalnum():
-        end = index + 1
-        while end < len(text) and text[end].isalnum():
-            end += 1
-        return end >= len(text) or text[end] != "'"
-    # dogs' is possessive when that word was not opened by a quote.
-    if before.isalnum() and not after.isalnum():
-        return not _word_starts_with_quote(text, index)
-    return False
+    return before.isalnum() and after.isalnum()
+
+
+def _is_leading_apostrophe(text: str, index: int) -> bool:
+    """Return True for a decade or year apostrophe, such as '90s."""
+    before = text[index - 1] if index else ""
+    after = text[index + 1] if index + 1 < len(text) else ""
+    return not before.isalnum() and after.isdigit()
+
+
+def _looks_like_possessive(text: str, index: int) -> bool:
+    before = text[index - 1] if index else ""
+    after = text[index + 1] if index + 1 < len(text) else ""
+    return before.isalnum() and not after.isalnum()
+
+
+def _looks_like_nested_open(text: str, index: int) -> bool:
+    before = text[index - 1] if index else ""
+    after = text[index + 1] if index + 1 < len(text) else ""
+    return not before.isalnum() and after.isalnum()
+
+
+def _quote_mark_indices(text: str, quote: str) -> list[int]:
+    marks: list[int] = []
+    for index, char in enumerate(text):
+        if char != quote:
+            continue
+        if quote == "'" and (
+            _is_in_word_apostrophe(text, index) or _is_leading_apostrophe(text, index)
+        ):
+            continue
+        marks.append(index)
+    return marks
+
+
+def _outer_quotes_wrap_all(text: str) -> bool:
+    """Return True when the first quote closes only at the end of the reply."""
+    quote = text[0]
+    marks = _quote_mark_indices(text, quote)
+    if len(marks) < 2 or marks[0] != 0 or marks[-1] != len(text) - 1:
+        return False
+    depth = 0
+    for position, index in enumerate(marks):
+        if depth == 0:
+            if index != 0:
+                return False
+            depth = 1
+            continue
+        if index != 0 and _looks_like_nested_open(text, index):
+            depth += 1
+            continue
+        # A closing mark ends the current quoted span.
+        if depth > 1:
+            depth -= 1
+            continue
+        later = len(marks) - position - 1
+        if index != len(text) - 1 and later:
+            # James' and dogs' look like closing quotes. Keep them when
+            # closing here would leave the final quote unmatched.
+            if quote == "'" and _looks_like_possessive(text, index) and later % 2 == 1:
+                continue
+            return False
+        depth -= 1
+        if depth == 0 and index != len(text) - 1:
+            return False
+    return depth == 0
 
 
 def _unwrap_matching_quotes(text: str) -> str:
     """Remove wrapping quotes, but keep quotes that belong to the sentence."""
     if len(text) < 2 or text[0] != text[-1] or text[0] not in {'"', "'"}:
         return text
-    quote = text[0]
-    inner = text[1:-1]
-    if quote in inner:
-        # Check the full reply so a quoted word still sees its opening quote.
-        if quote != "'" or any(
-            text[index] == "'" and not _single_quote_is_apostrophe(text, index)
-            for index in range(1, len(text) - 1)
-        ):
-            return text
-    return inner.strip()
+    if not _outer_quotes_wrap_all(text):
+        return text
+    return text[1:-1].strip()
 
 
 def extract_cleaned_text(raw: str) -> str:
