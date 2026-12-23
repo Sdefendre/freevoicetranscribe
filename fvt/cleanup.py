@@ -219,7 +219,27 @@ _QUOTE_FOLLOWING_WORDS = frozenset(
         "wrote",
     }
 )
-_LINKING_WORDS = frozenset({"is", "was", "are", "were", "be", "of"})
+_LINKING_WORDS = frozenset({"is", "was", "are", "were", "of"})
+# Words that often open a quotation, as in 'Yes' will be fine.
+_QUOTED_STARTERS = frozenset(
+    {
+        "boss",
+        "class",
+        "news",
+        "paris",
+        "yes",
+    }
+)
+# Hyphenated words that follow a quotation instead of a possessive.
+_QUOTED_HYPHEN_WORDS = frozenset(
+    {
+        "face-to-face",
+        "in-person",
+        "one-on-one",
+    }
+)
+# Words that can modify or name a possessed thing, as in James' left shoe.
+_POSSESSIVE_MODIFIERS = frozenset({"help", "left"})
 
 WRITE_SYSTEM_PROMPT = """You edit dictated speech into written text.
 Remove filler words such as um, uh, like, you know, and I mean.
@@ -380,17 +400,30 @@ def _word_after_token(text: str, index: int, token: str) -> str:
     return _token_after_apostrophe(" " + rest, 0).lower()
 
 
+def _word_before_apostrophe(text: str, index: int) -> str:
+    """Return the word immediately before an apostrophe."""
+    end = index
+    start = index
+    while start > 0 and text[start - 1].isalnum():
+        start -= 1
+    return text[start:end]
+
+
 def _possessive_phrase_continues(text: str, index: int) -> bool:
     """Return True when the apostrophe belongs to a possessive phrase."""
+    owner = _word_before_apostrophe(text, index).lower()
+    # 'Yes' and 'Paris' open a quotation. James' can own the next word.
+    if owner in _QUOTED_STARTERS:
+        return False
     token = _token_after_apostrophe(text, index)
     if not token:
         return False
     next_word = token.lower()
-    # in-laws, to-do, and now-famous are nouns, not the short words in or to.
-    if "-" in next_word:
-        return True
     following = _word_after_token(text, index, token)
-    # James' will is clear. James' can of soup. Not James' will help.
+    # in-person follows a quotation. in-laws and to-do belong to a possessive.
+    if "-" in next_word:
+        return next_word not in _QUOTED_HYPHEN_WORDS
+    # James' will is clear. James' can of soup. Not 'Yes' will be fine.
     if next_word in {"will", "can"} and following in _LINKING_WORDS:
         return True
     # James' and Mary's house keeps going. 'Yes' and no does not.
@@ -403,6 +436,15 @@ def _possessive_phrase_continues(text: str, index: int) -> bool:
             bool(partner)
             and partner_end < len(after_and)
             and after_and[partner_end] == "'"
+        )
+    # James' left shoe and James' help is needed are possessives.
+    if next_word in _POSSESSIVE_MODIFIERS:
+        if next_word == "help":
+            return following in _LINKING_WORDS
+        return (
+            bool(following)
+            and following not in _QUOTE_BOUNDARY_WORDS
+            and (following not in _QUOTE_FOLLOWING_WORDS)
         )
     if next_word in _QUOTE_BOUNDARY_WORDS or next_word in _QUOTE_FOLLOWING_WORDS:
         return False
