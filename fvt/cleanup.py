@@ -111,76 +111,145 @@ def _is_in_word_apostrophe(text: str, index: int) -> bool:
     return before.isalnum() and after.isalnum()
 
 
-def _is_leading_apostrophe(text: str, index: int) -> bool:
-    """Return True for a decade or year apostrophe, such as '90s."""
-    before = text[index - 1] if index else ""
-    after = text[index + 1] if index + 1 < len(text) else ""
-    return not before.isalnum() and after.isdigit()
+def _word_opened_by_quote(text: str, index: int) -> bool:
+    cursor = index - 1
+    while cursor >= 0 and text[cursor].isalnum():
+        cursor -= 1
+    return cursor >= 0 and text[cursor] in {'"', "'"}
 
 
-def _looks_like_possessive(text: str, index: int) -> bool:
-    before = text[index - 1] if index else ""
-    after = text[index + 1] if index + 1 < len(text) else ""
-    return before.isalnum() and not after.isalnum()
-
-
-def _looks_like_nested_open(text: str, index: int) -> bool:
+def _opens_quote(text: str, index: int) -> bool:
     before = text[index - 1] if index else ""
     after = text[index + 1] if index + 1 < len(text) else ""
     return not before.isalnum() and after.isalnum()
 
 
-def _quote_mark_indices(text: str, quote: str) -> list[int]:
-    marks: list[int] = []
-    for index, char in enumerate(text):
-        if char != quote:
-            continue
-        if quote == "'" and (
-            _is_in_word_apostrophe(text, index) or _is_leading_apostrophe(text, index)
-        ):
-            continue
-        marks.append(index)
-    return marks
+def _trailing_apostrophe(text: str, index: int) -> bool:
+    before = text[index - 1] if index else ""
+    after = text[index + 1] if index + 1 < len(text) else ""
+    return before.isalnum() and not after.isalnum()
 
 
-def _outer_quotes_wrap_all(text: str) -> bool:
-    """Return True when the first quote closes only at the end of the reply."""
-    quote = text[0]
-    marks = _quote_mark_indices(text, quote)
-    if len(marks) < 2 or marks[0] != 0 or marks[-1] != len(text) - 1:
+def _is_apostrophe(text: str, index: int, *, wrapper: bool) -> bool:
+    """Return True when a single quote is an apostrophe, not a quotation mark."""
+    if text[index] != "'":
         return False
-    depth = 0
-    for position, index in enumerate(marks):
-        if depth == 0:
-            if index != 0:
+    # The outer wrapper can sit in front of a number or an elision such as 'til.
+    if wrapper and index == 0:
+        return False
+    if _is_in_word_apostrophe(text, index):
+        return True
+    before = text[index - 1] if index else ""
+    after = text[index + 1] if index + 1 < len(text) else ""
+    if not before.isalnum() and after.isdigit():
+        end = index + 1
+        while end < len(text) and text[end].isdigit():
+            end += 1
+        # '90s and '99 are apostrophes. A quoted number such as '5' is not.
+        return end >= len(text) or text[end] != "'"
+    if not before.isalnum() and after.isalpha():
+        end = index + 1
+        while end < len(text) and text[end].isalnum():
+            end += 1
+        # 'til and 'cause are apostrophes. A quoted word such as 'hello' is not.
+        return end >= len(text) or text[end] != "'"
+    return False
+
+
+def _quotes_are_balanced(text: str, quote: str) -> bool:
+    index = 0
+    while index < len(text):
+        if text[index] != quote or (
+            quote == "'" and _is_apostrophe(text, index, wrapper=False)
+        ):
+            index += 1
+            continue
+        if _opens_quote(text, index) or index == 0:
+            close = _closing_quote_index(text, index, quote)
+            if close is None:
+                # A final possessive apostrophe is not an unmatched quote.
+                if (
+                    quote == "'"
+                    and index == len(text) - 1
+                    and _trailing_apostrophe(text, index)
+                    and not _word_opened_by_quote(text, index)
+                ):
+                    return True
                 return False
-            depth = 1
+            index = close + 1
             continue
-        if index != 0 and _looks_like_nested_open(text, index):
-            depth += 1
+        if (
+            quote == "'"
+            and _trailing_apostrophe(text, index)
+            and not _word_opened_by_quote(text, index)
+        ):
+            index += 1
             continue
-        # A closing mark ends the current quoted span.
-        if depth > 1:
-            depth -= 1
+        return False
+    return True
+
+
+def _apostrophe_closes_later(text: str, index: int, quote: str) -> bool:
+    """Return True when this apostrophe is possessive and a later quote closes."""
+    return not _quotes_are_balanced(text[index + 1 :], quote)
+
+
+def _nested_single_quote_close(text: str, open_index: int) -> int | None:
+    """Close a nested single quote at its last word-ending apostrophe."""
+    last_close = None
+    index = open_index + 1
+    while index < len(text):
+        if text[index] != "'" or _is_apostrophe(text, index, wrapper=False):
+            index += 1
             continue
-        later = len(marks) - position - 1
-        if index != len(text) - 1 and later:
-            # James' and dogs' look like closing quotes. Keep them when
-            # closing here would leave the final quote unmatched.
-            if quote == "'" and _looks_like_possessive(text, index) and later % 2 == 1:
+        if _trailing_apostrophe(text, index):
+            last_close = index
+            index += 1
+            continue
+        break
+    return last_close
+
+
+def _closing_quote_index(text: str, open_index: int, quote: str) -> int | None:
+    """Return the index that closes the quote opened at open_index."""
+    if quote == "'" and open_index != 0:
+        return _nested_single_quote_close(text, open_index)
+    index = open_index + 1
+    while index < len(text):
+        if text[index] != quote or (
+            quote == "'" and _is_apostrophe(text, index, wrapper=open_index == 0)
+        ):
+            index += 1
+            continue
+        if _opens_quote(text, index):
+            nested = (
+                _nested_single_quote_close(text, index)
+                if quote == "'"
+                else _closing_quote_index(text, index, quote)
+            )
+            if nested is None:
+                index += 1
                 continue
-            return False
-        depth -= 1
-        if depth == 0 and index != len(text) - 1:
-            return False
-    return depth == 0
+            index = nested + 1
+            continue
+        if quote == "'" and _trailing_apostrophe(text, index):
+            if not _word_opened_by_quote(text, index):
+                index += 1
+                continue
+            # 'James' book' opens with a quote, so an early apostrophe may be
+            # possessive. 'hello' closes as soon as that quoted word ends.
+            if index != len(text) - 1 and _apostrophe_closes_later(text, index, quote):
+                index += 1
+                continue
+        return index
+    return None
 
 
 def _unwrap_matching_quotes(text: str) -> str:
     """Remove wrapping quotes, but keep quotes that belong to the sentence."""
     if len(text) < 2 or text[0] != text[-1] or text[0] not in {'"', "'"}:
         return text
-    if not _outer_quotes_wrap_all(text):
+    if _closing_quote_index(text, 0, text[0]) != len(text) - 1:
         return text
     return text[1:-1].strip()
 
