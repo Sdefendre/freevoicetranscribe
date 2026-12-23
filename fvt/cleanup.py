@@ -44,6 +44,202 @@ DEFAULT_WRITING_MODEL_DIR = "Qwen2.5-1.5B-Instruct-4bit"
 DEFAULT_WRITING_MODEL_REVISION = "8b403126fc14f14cfc99bb4cfa72ecbc129ea677"
 MAX_NEW_TOKENS = 1024
 DEFAULT_DOWNLOAD_TIMEOUT_SECONDS = 600.0
+# Leading apostrophes that shorten a word, such as 'til or 'cause.
+_LEADING_ELISIONS = frozenset(
+    {
+        "bout",
+        "cause",
+        "cept",
+        "cos",
+        "cuz",
+        "em",
+        "fore",
+        "fraid",
+        "gainst",
+        "n",
+        "neath",
+        "round",
+        "til",
+        "till",
+        "tis",
+        "twas",
+        "tween",
+        "twere",
+        "twill",
+    }
+)
+# A nested quote can close after sentence punctuation, as in 'hello.'
+_QUOTE_CLOSE_PUNCTUATION = frozenset(".!?,;:")
+# Words that usually sit outside a quotation, as in 'was' please or 'Yes' is fine.
+_QUOTE_BOUNDARY_WORDS = frozenset(
+    {
+        "a",
+        "again",
+        "am",
+        "an",
+        "and",
+        "are",
+        "as",
+        "at",
+        "be",
+        "because",
+        "been",
+        "being",
+        "but",
+        "by",
+        "can",
+        "could",
+        "did",
+        "do",
+        "does",
+        "for",
+        "from",
+        "had",
+        "has",
+        "have",
+        "he",
+        "here",
+        "i",
+        "if",
+        "in",
+        "instead",
+        "is",
+        "it",
+        "later",
+        "may",
+        "mean",
+        "means",
+        "might",
+        "must",
+        "nor",
+        "not",
+        "now",
+        "of",
+        "on",
+        "once",
+        "or",
+        "please",
+        "said",
+        "say",
+        "says",
+        "shall",
+        "she",
+        "should",
+        "so",
+        "than",
+        "that",
+        "the",
+        "then",
+        "there",
+        "they",
+        "this",
+        "to",
+        "today",
+        "tomorrow",
+        "tonight",
+        "too",
+        "was",
+        "we",
+        "were",
+        "when",
+        "while",
+        "will",
+        "with",
+        "would",
+        "yesterday",
+        "yet",
+        "you",
+    }
+)
+# Verbs and adverbs that usually sit outside a quotation, as in 'Yes' works.
+_QUOTE_FOLLOWING_WORDS = frozenset(
+    {
+        "actually",
+        "already",
+        "also",
+        "always",
+        "appears",
+        "asked",
+        "asks",
+        "became",
+        "become",
+        "becomes",
+        "began",
+        "begins",
+        "brought",
+        "called",
+        "calls",
+        "came",
+        "comes",
+        "certainly",
+        "definitely",
+        "exactly",
+        "feels",
+        "felt",
+        "finds",
+        "found",
+        "gets",
+        "goes",
+        "got",
+        "help",
+        "helps",
+        "indeed",
+        "just",
+        "keeps",
+        "kept",
+        "knows",
+        "left",
+        "likes",
+        "looks",
+        "made",
+        "makes",
+        "maybe",
+        "needs",
+        "never",
+        "often",
+        "perhaps",
+        "probably",
+        "really",
+        "remains",
+        "said",
+        "seems",
+        "shows",
+        "soon",
+        "sounds",
+        "starts",
+        "still",
+        "surely",
+        "takes",
+        "tells",
+        "travels",
+        "tries",
+        "wants",
+        "went",
+        "works",
+        "wrote",
+    }
+)
+_LINKING_WORDS = frozenset({"is", "was", "are", "were", "of"})
+# Words that often open a quotation, as in 'Yes' will be fine.
+_QUOTED_STARTERS = frozenset(
+    {
+        "boss",
+        "class",
+        "news",
+        "paris",
+        "yes",
+    }
+)
+# Hyphenated words that follow a quotation instead of a possessive.
+_QUOTED_HYPHEN_WORDS = frozenset(
+    {
+        "face-to-face",
+        "in-person",
+        "one-on-one",
+    }
+)
+# Words that can modify or name a possessed thing, as in James' left shoe.
+_POSSESSIVE_MODIFIERS = frozenset({"help", "left"})
 
 WRITE_SYSTEM_PROMPT = """You edit dictated speech into written text.
 Remove filler words such as um, uh, like, you know, and I mean.
@@ -105,6 +301,271 @@ def build_messages(
     ]
 
 
+def _is_in_word_apostrophe(text: str, index: int) -> bool:
+    before = text[index - 1] if index else ""
+    after = text[index + 1] if index + 1 < len(text) else ""
+    return before.isalnum() and after.isalnum()
+
+
+def _word_opened_by_quote(text: str, index: int) -> bool:
+    cursor = index - 1
+    while cursor >= 0 and text[cursor].isalnum():
+        cursor -= 1
+    return cursor >= 0 and text[cursor] in {'"', "'"}
+
+
+def _opens_quote(text: str, index: int) -> bool:
+    before = text[index - 1] if index else ""
+    after = text[index + 1] if index + 1 < len(text) else ""
+    return not before.isalnum() and after.isalnum()
+
+
+def _trailing_apostrophe(text: str, index: int) -> bool:
+    before = text[index - 1] if index else ""
+    after = text[index + 1] if index + 1 < len(text) else ""
+    return before.isalnum() and not after.isalnum()
+
+
+def _closes_after_punctuation(text: str, index: int) -> bool:
+    """Return True when a quote closes a phrase that ends with punctuation."""
+    before = text[index - 1] if index else ""
+    after = text[index + 1] if index + 1 < len(text) else ""
+    return before in _QUOTE_CLOSE_PUNCTUATION and not after.isalnum()
+
+
+def _quoted_token_end(text: str, index: int) -> int:
+    end = index + 1
+    while end < len(text) and text[end].isalnum():
+        end += 1
+    return end
+
+
+def _is_decade_or_year(token: str) -> bool:
+    """Return True for short year forms such as 90s, 90S, or 99."""
+    if len(token) == 2 and token.isdigit():
+        return True
+    return len(token) == 3 and token[:2].isdigit() and token[2] in {"s", "S"}
+
+
+def _is_apostrophe(text: str, index: int, *, wrapper: bool) -> bool:
+    """Return True when a single quote is an apostrophe, not a quotation mark."""
+    if text[index] != "'":
+        return False
+    # The outer wrapper can sit in front of a number or an elision such as 'til.
+    if wrapper and index == 0:
+        return False
+    if _is_in_word_apostrophe(text, index):
+        return True
+    before = text[index - 1] if index else ""
+    after = text[index + 1] if index + 1 < len(text) else ""
+    if before.isalnum() or not after.isalnum():
+        return False
+    end = _quoted_token_end(text, index)
+    # 'hello' and '5' are quotations, even when the word is also an elision.
+    if end < len(text) and text[end] == "'":
+        return False
+    token = text[index + 1 : end]
+    if after.isdigit():
+        # '90s and '99 are apostrophes. '5 apples' is a quotation.
+        return _is_decade_or_year(token)
+    # 'til and 'cause are apostrophes. 'hello.' is a quotation.
+    return token.lower() in _LEADING_ELISIONS
+
+
+def _token_after_apostrophe(text: str, index: int) -> str:
+    """Return the next token after an apostrophe, keeping an internal hyphen."""
+    rest = text[index + 1 :].lstrip()
+    letters = []
+    for offset, char in enumerate(rest):
+        if char.isalnum():
+            letters.append(char)
+            continue
+        if (
+            char == "-"
+            and letters
+            and offset + 1 < len(rest)
+            and rest[offset + 1].isalnum()
+        ):
+            letters.append(char)
+            continue
+        break
+    return "".join(letters)
+
+
+def _word_after_token(text: str, index: int, token: str) -> str:
+    """Return the word that follows token after an apostrophe."""
+    rest = text[index + 1 :].lstrip()
+    if rest.lower().startswith(token.lower()):
+        rest = rest[len(token) :]
+    return _token_after_apostrophe(" " + rest, 0).lower()
+
+
+def _word_before_apostrophe(text: str, index: int) -> str:
+    """Return the word immediately before an apostrophe."""
+    end = index
+    start = index
+    while start > 0 and text[start - 1].isalnum():
+        start -= 1
+    return text[start:end]
+
+
+def _possessive_phrase_continues(text: str, index: int) -> bool:
+    """Return True when the apostrophe belongs to a possessive phrase."""
+    owner = _word_before_apostrophe(text, index).lower()
+    # 'Yes' and 'Paris' open a quotation. James' can own the next word.
+    if owner in _QUOTED_STARTERS:
+        return False
+    token = _token_after_apostrophe(text, index)
+    if not token:
+        return False
+    next_word = token.lower()
+    following = _word_after_token(text, index, token)
+    # in-person follows a quotation. in-laws and to-do belong to a possessive.
+    if "-" in next_word:
+        return next_word not in _QUOTED_HYPHEN_WORDS
+    # James' will is clear. James' can of soup. Not 'Yes' will be fine.
+    if next_word in {"will", "can"} and following in _LINKING_WORDS:
+        return True
+    # James' and Mary's house keeps going. 'Yes' and no does not.
+    if next_word == "and":
+        rest = text[index + 1 :].lstrip()
+        after_and = rest[3:].lstrip() if rest.lower().startswith("and") else ""
+        partner = _token_after_apostrophe(" " + after_and, 0)
+        partner_end = len(partner)
+        return (
+            bool(partner)
+            and partner_end < len(after_and)
+            and after_and[partner_end] == "'"
+        )
+    # James' left shoe and James' help is needed are possessives.
+    if next_word in _POSSESSIVE_MODIFIERS:
+        if next_word == "help":
+            return following in _LINKING_WORDS
+        return (
+            bool(following)
+            and following not in _QUOTE_BOUNDARY_WORDS
+            and (following not in _QUOTE_FOLLOWING_WORDS)
+        )
+    if next_word in _QUOTE_BOUNDARY_WORDS or next_word in _QUOTE_FOLLOWING_WORDS:
+        return False
+    return True
+
+
+def _possessive_wrapper_continues(text: str, index: int) -> bool:
+    """Return True when 'James' book' keeps going to the final wrapper quote."""
+    word_start = index - 1
+    while word_start > 0 and text[word_start].isalnum():
+        word_start -= 1
+    word = text[word_start + 1 : index]
+    # A quoted reply such as 'Yes' please' is not a possessive phrase.
+    if not word[:1].isupper() or not word.lower().endswith("s") or text[-1] != "'":
+        return False
+    return _possessive_phrase_continues(text, index)
+
+
+def _nested_single_quote_close(text: str, open_index: int) -> int | None:
+    """Close a nested single quote after its word or ending punctuation."""
+    last_close = None
+    index = open_index + 1
+    while index < len(text):
+        if text[index] != "'" or _is_apostrophe(text, index, wrapper=False):
+            index += 1
+            continue
+        if _trailing_apostrophe(text, index):
+            last_close = index
+            index += 1
+            continue
+        if _closes_after_punctuation(text, index):
+            quoted = text[open_index + 1 : last_close] if last_close is not None else ""
+            # 'hello.' closes here. 'James' book.' inside a longer reply does too.
+            if last_close is None or index != len(text) - 1:
+                return index
+            # 'the dogs' bowls.' is still open. 'was' please.' and
+            # 'the dogs' bowls' please.' already closed on a word.
+            if " " in quoted and "'" not in quoted:
+                return index
+        break
+    return last_close
+
+
+def _closing_quote_index(text: str, open_index: int, quote: str) -> int | None:
+    """Return the index that closes the quote opened at open_index."""
+    if quote == "'" and open_index != 0:
+        return _nested_single_quote_close(text, open_index)
+    index = open_index + 1
+    while index < len(text):
+        if text[index] != quote or (
+            quote == "'" and _is_apostrophe(text, index, wrapper=open_index == 0)
+        ):
+            index += 1
+            continue
+        if _opens_quote(text, index):
+            nested = (
+                _nested_single_quote_close(text, index)
+                if quote == "'"
+                else _closing_quote_index(text, index, quote)
+            )
+            if nested is None:
+                index += 1
+                continue
+            index = nested + 1
+            continue
+        if quote == "'" and _trailing_apostrophe(text, index):
+            if not _word_opened_by_quote(text, index):
+                # dogs' is possessive. The last quote in 'Hello there' closes the wrapper.
+                if not (open_index == 0 and index == len(text) - 1):
+                    index += 1
+                    continue
+            # 'James' book' opens with a quote, so an early apostrophe may be
+            # possessive. 'Yes' and 'hello' close as soon as that quoted word ends.
+            if index != len(text) - 1 and _possessive_wrapper_continues(text, index):
+                index += 1
+                continue
+        return index
+    return None
+
+
+def _unwrap_matching_quotes(text: str) -> str:
+    """Remove wrapping quotes, but keep quotes that belong to the sentence."""
+    if len(text) < 2 or text[0] != text[-1] or text[0] not in {'"', "'"}:
+        return text
+    if _closing_quote_index(text, 0, text[0]) != len(text) - 1:
+        return text
+    unwrapped = text[1:-1].strip()
+    return _restore_possessive_closer(text, unwrapped)
+
+
+def _restore_possessive_closer(original: str, unwrapped: str) -> str:
+    """Put back a possessive closer dropped from a wrapped reply."""
+    if (
+        len(original) < 4
+        or original[-1] != "'"
+        or original[-2] not in _QUOTE_CLOSE_PUNCTUATION
+        or not unwrapped
+        or unwrapped[-1] not in _QUOTE_CLOSE_PUNCTUATION
+    ):
+        return unwrapped
+    index = 0
+    while index < len(unwrapped):
+        if unwrapped[index] != "'" or not _opens_quote(unwrapped, index):
+            index += 1
+            continue
+        end = _quoted_token_end(unwrapped, index)
+        word = unwrapped[index + 1 : end]
+        if (
+            end < len(unwrapped)
+            and unwrapped[end] == "'"
+            and word.lower().endswith("s")
+        ):
+            rest = unwrapped[end + 1 :].strip()
+            if rest and rest[-1] in _QUOTE_CLOSE_PUNCTUATION and "'" not in rest:
+                # 'James' book lost its closer. 'Yes' works did not.
+                if _possessive_phrase_continues(unwrapped, end):
+                    return unwrapped + "'"
+        index = max(end, index + 1)
+    return unwrapped
+
+
 def extract_cleaned_text(raw: str) -> str:
     """Strip common model wrappers without changing the words."""
     text = str(raw or "").strip()
@@ -115,9 +576,7 @@ def extract_cleaned_text(raw: str) -> str:
         if lines and lines[-1].strip() == "```":
             lines = lines[:-1]
         text = "\n".join(lines).strip()
-    if len(text) >= 2 and text[0] == text[-1] and text[0] in {'"', "'"}:
-        text = text[1:-1].strip()
-    return text
+    return _unwrap_matching_quotes(text)
 
 
 def is_plausible_cleanup(original: str, cleaned: str, *, mode: str) -> bool:

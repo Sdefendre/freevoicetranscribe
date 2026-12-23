@@ -65,6 +65,218 @@ class CleanupResultTests(unittest.TestCase):
     def test_extract_cleaned_text_strips_fences_and_quotes(self):
         self.assertEqual(extract_cleaned_text("```\nHello there.\n```"), "Hello there.")
         self.assertEqual(extract_cleaned_text('"Hello there."'), "Hello there.")
+        self.assertEqual(
+            extract_cleaned_text("'Don't forget the meeting.'"),
+            "Don't forget the meeting.",
+        )
+        self.assertEqual(
+            extract_cleaned_text('"Yes," he said. "No."'),
+            '"Yes," he said. "No."',
+        )
+        self.assertEqual(
+            extract_cleaned_text("'Yes,' he said. 'No.'"),
+            "'Yes,' he said. 'No.'",
+        )
+        self.assertEqual(
+            extract_cleaned_text("'hello' and 'world'"),
+            "'hello' and 'world'",
+        )
+        self.assertEqual(
+            extract_cleaned_text("'The '90s were loud.'"),
+            "The '90s were loud.",
+        )
+        self.assertEqual(
+            extract_cleaned_text("'The dogs' bowls are full.'"),
+            "The dogs' bowls are full.",
+        )
+        self.assertEqual(
+            extract_cleaned_text("'James' book is here.'"),
+            "James' book is here.",
+        )
+        self.assertEqual(
+            extract_cleaned_text("'Say 'hello' please.'"),
+            "Say 'hello' please.",
+        )
+        self.assertEqual(
+            extract_cleaned_text('"She said "hello"."'),
+            'She said "hello".',
+        )
+        self.assertEqual(
+            extract_cleaned_text("'5 apples are left.'"),
+            "5 apples are left.",
+        )
+        self.assertEqual(
+            extract_cleaned_text("'Say '5' please.'"),
+            "Say '5' please.",
+        )
+        self.assertEqual(
+            extract_cleaned_text("'The dogs' bowls and the cats' beds are full.'"),
+            "The dogs' bowls and the cats' beds are full.",
+        )
+        self.assertEqual(
+            extract_cleaned_text("'Wait 'til later.'"),
+            "Wait 'til later.",
+        )
+        self.assertEqual(
+            extract_cleaned_text("'Say 'James' book' please.'"),
+            "Say 'James' book' please.",
+        )
+        self.assertEqual(
+            extract_cleaned_text("'hello' and the dogs'"),
+            "'hello' and the dogs'",
+        )
+        self.assertEqual(
+            extract_cleaned_text("'Say 'hello.'.'"),
+            "Say 'hello.'.",
+        )
+        self.assertEqual(
+            extract_cleaned_text("'Say 'hello, world.'.'"),
+            "Say 'hello, world.'.",
+        )
+        self.assertEqual(
+            extract_cleaned_text("'Say 'hello.'"),
+            "'Say 'hello.'",
+        )
+        self.assertEqual(
+            extract_cleaned_text("'Say 'hello,' please.'"),
+            "Say 'hello,' please.",
+        )
+        self.assertEqual(
+            extract_cleaned_text("'Say '5.'.'"),
+            "Say '5.'.",
+        )
+        self.assertEqual(
+            extract_cleaned_text("'hello' and 'world.'"),
+            "'hello' and 'world.'",
+        )
+        self.assertEqual(
+            extract_cleaned_text("'Say 'yes' please.'"),
+            "Say 'yes' please.",
+        )
+        self.assertEqual(
+            extract_cleaned_text("'Say 'James' book.'"),
+            "Say 'James' book.'",
+        )
+        self.assertEqual(
+            extract_cleaned_text("'Read 'the dogs' bowls.'"),
+            "'Read 'the dogs' bowls.'",
+        )
+        self.assertEqual(extract_cleaned_text("'Hello there'"), "Hello there")
+        self.assertEqual(extract_cleaned_text("'The books'"), "The books")
+        self.assertEqual(extract_cleaned_text("'The dogs' bowls'"), "The dogs' bowls")
+        self.assertEqual(
+            extract_cleaned_text("'Say 'was' please.'"),
+            "Say 'was' please.",
+        )
+        self.assertEqual(
+            extract_cleaned_text("'Say 'books' now.'"),
+            "Say 'books' now.",
+        )
+        self.assertEqual(
+            extract_cleaned_text("'Say 'James' please.'"),
+            "Say 'James' please.",
+        )
+        self.assertEqual(
+            extract_cleaned_text("'Say 'James' book.'"),
+            "Say 'James' book.'",
+        )
+        self.assertEqual(extract_cleaned_text("'yes' please'"), "'yes' please'")
+        self.assertEqual(extract_cleaned_text("'Yes' please'"), "'Yes' please'")
+        self.assertEqual(extract_cleaned_text("'This' is fine.'"), "'This' is fine.'")
+        self.assertEqual(extract_cleaned_text("'Yes' please.'"), "'Yes' please.'")
+        self.assertEqual(
+            extract_cleaned_text("'James' book is here'"),
+            "James' book is here",
+        )
+        self.assertEqual(
+            extract_cleaned_text("'Say 'class' and wait.'"),
+            "Say 'class' and wait.",
+        )
+        self.assertEqual(
+            extract_cleaned_text("'Say 'yes' and wait.'"),
+            "Say 'yes' and wait.",
+        )
+        self.assertEqual(
+            extract_cleaned_text("'Visit 'Paris' and wait.'"),
+            "Visit 'Paris' and wait.",
+        )
+        self.assertEqual(
+            extract_cleaned_text("'Say 'books' now, please.'"),
+            "Say 'books' now, please.",
+        )
+        self.assertEqual(
+            extract_cleaned_text("'hello' and the dogs'.'"),
+            "'hello' and the dogs'.'",
+        )
+        self.assertEqual(
+            extract_cleaned_text("'Yes' works for me.'"),
+            "'Yes' works for me.'",
+        )
+        self.assertEqual(extract_cleaned_text("'Yes' indeed.'"), "'Yes' indeed.'")
+        self.assertEqual(
+            extract_cleaned_text("'Paris' looks nice.'"),
+            "'Paris' looks nice.'",
+        )
+        self.assertEqual(
+            extract_cleaned_text("'Class' starts at noon.'"),
+            "'Class' starts at noon.'",
+        )
+        self.assertEqual(
+            extract_cleaned_text("'James' in-laws are here.'"),
+            "James' in-laws are here.",
+        )
+        self.assertEqual(
+            extract_cleaned_text("'Chris' to-do list is long.'"),
+            "Chris' to-do list is long.",
+        )
+        self.assertEqual(
+            extract_cleaned_text("'James' will is clear.'"),
+            "James' will is clear.",
+        )
+        self.assertEqual(
+            extract_cleaned_text("'James' and Mary's house is here.'"),
+            "James' and Mary's house is here.",
+        )
+        self.assertEqual(
+            extract_cleaned_text("'Say 'James' in-laws are here.'"),
+            "Say 'James' in-laws are here.'",
+        )
+        self.assertEqual(
+            extract_cleaned_text("'Say 'Yes' works for me.'"),
+            "Say 'Yes' works for me.",
+        )
+        self.assertEqual(
+            extract_cleaned_text("'Yes' will be fine.'"),
+            "'Yes' will be fine.'",
+        )
+        self.assertEqual(
+            extract_cleaned_text("'Yes' can be done.'"),
+            "'Yes' can be done.'",
+        )
+        self.assertEqual(
+            extract_cleaned_text("'Say 'Yes' will be fine.'"),
+            "Say 'Yes' will be fine.",
+        )
+        self.assertEqual(
+            extract_cleaned_text("'James' left shoe is here.'"),
+            "James' left shoe is here.",
+        )
+        self.assertEqual(
+            extract_cleaned_text("'James' help is needed.'"),
+            "James' help is needed.",
+        )
+        self.assertEqual(
+            extract_cleaned_text("'Yes' and Mary's book is here.'"),
+            "'Yes' and Mary's book is here.'",
+        )
+        self.assertEqual(
+            extract_cleaned_text("'Yes' in-person today.'"),
+            "'Yes' in-person today.'",
+        )
+        self.assertEqual(
+            extract_cleaned_text("'Say 'Yes' in-person today.'"),
+            "Say 'Yes' in-person today.",
+        )
         self.assertEqual(extract_cleaned_text("  "), "")
 
     def test_write_mode_rejects_rambling_expansions(self):
