@@ -1100,6 +1100,46 @@ class CoordinatorSetupTests(unittest.TestCase):
             self.assertTrue(transcriber.is_ready)
             coordinator.shutdown()
 
+    def test_hotkey_press_starts_recording_once_setup_is_ready(self):
+        class HeldTranscriber(FakeTranscriber):
+            def __init__(self):
+                super().__init__(ready=False, present=True)
+                self.release = threading.Event()
+
+            def prepare(self, *, allow_download, on_status=None, on_progress=None):
+                self.release.wait(2.0)
+                super().prepare(
+                    allow_download=allow_download,
+                    on_status=on_status,
+                    on_progress=on_progress,
+                )
+
+        with tempfile.TemporaryDirectory() as temp:
+            audio = FakeAudio(temp)
+            transcriber = HeldTranscriber()
+            coordinator = AppCoordinator(
+                audio=audio,
+                transcriber=transcriber,
+                inserter=FakeInserter(),
+                hotkey=FakeHotkey(),
+                permissions=FakePermissions(),
+                transcript_store=FakeTranscriptStore(),
+                tap_max_hold=0,
+                temp_dir=Path(temp),
+            )
+            coordinator.start()
+            wait_for(lambda: coordinator.snapshot.state is AppState.SETUP_REQUIRED)
+
+            # The model is ready, but the once-a-second refresh has not run.
+            transcriber._ready = True
+            coordinator.fn_press()
+            wait_for(lambda: coordinator.snapshot.state is AppState.RECORDING)
+            self.assertTrue(audio.started)
+            coordinator.fn_release()
+            wait_for(lambda: not audio.started)
+            transcriber.release.set()
+            coordinator.shutdown()
+
     def test_file_transcription_requires_a_ready_model(self):
         with tempfile.TemporaryDirectory() as temp:
             transcriber = FakeTranscriber(ready=False, present=False)
