@@ -99,10 +99,28 @@ def build_messages(
     ]
 
 
-def _inner_quote_is_apostrophe(text: str, index: int) -> bool:
+def _word_starts_with_quote(text: str, index: int) -> bool:
+    cursor = index - 1
+    while cursor >= 0 and text[cursor].isalnum():
+        cursor -= 1
+    return cursor >= 0 and text[cursor] == "'"
+
+
+def _single_quote_is_apostrophe(text: str, index: int) -> bool:
     before = text[index - 1] if index else ""
     after = text[index + 1] if index + 1 < len(text) else ""
-    return before.isalpha() or after.isalpha()
+    if before.isalnum() and after.isalnum():
+        return True
+    # '90s, 'tis, and 'em start with an apostrophe and are not quoted words.
+    if not before.isalnum() and after.isalnum():
+        end = index + 1
+        while end < len(text) and text[end].isalnum():
+            end += 1
+        return end >= len(text) or text[end] != "'"
+    # dogs' is possessive when that word was not opened by a quote.
+    if before.isalnum() and not after.isalnum():
+        return not _word_starts_with_quote(text, index)
+    return False
 
 
 def _unwrap_matching_quotes(text: str) -> str:
@@ -112,11 +130,10 @@ def _unwrap_matching_quotes(text: str) -> str:
     quote = text[0]
     inner = text[1:-1]
     if quote in inner:
-        # A double quote inside means these marks are part of the reply.
-        # A single quote inside can be an apostrophe, as in Don't.
+        # Check the full reply so a quoted word still sees its opening quote.
         if quote != "'" or any(
-            char == "'" and not _inner_quote_is_apostrophe(inner, index)
-            for index, char in enumerate(inner)
+            text[index] == "'" and not _single_quote_is_apostrophe(text, index)
+            for index in range(1, len(text) - 1)
         ):
             return text
     return inner.strip()
