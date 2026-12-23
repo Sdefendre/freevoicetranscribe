@@ -44,6 +44,36 @@ DEFAULT_WRITING_MODEL_DIR = "Qwen2.5-1.5B-Instruct-4bit"
 DEFAULT_WRITING_MODEL_REVISION = "8b403126fc14f14cfc99bb4cfa72ecbc129ea677"
 MAX_NEW_TOKENS = 1024
 DEFAULT_DOWNLOAD_TIMEOUT_SECONDS = 600.0
+# Leading apostrophes that shorten a word, such as 'til or 'cause.
+_LEADING_ELISIONS = frozenset(
+    {
+        "bout",
+        "cause",
+        "cept",
+        "cos",
+        "cuz",
+        "em",
+        "fore",
+        "fraid",
+        "gainst",
+        "n",
+        "neath",
+        "round",
+        "til",
+        "till",
+        "tis",
+        "twas",
+        "tween",
+        "twere",
+        "twill",
+    }
+)
+# A nested quote can close after sentence punctuation, as in 'hello.'
+_QUOTE_CLOSE_PUNCTUATION = frozenset(".!?,;:")
+# Short quoted words that end in s, such as 'yes', are quotations rather than possessives.
+_QUOTED_S_WORDS = frozenset(
+    {"boss", "bus", "class", "his", "its", "plus", "this", "yes"}
+)
 
 WRITE_SYSTEM_PROMPT = """You edit dictated speech into written text.
 Remove filler words such as um, uh, like, you know, and I mean.
@@ -130,6 +160,27 @@ def _trailing_apostrophe(text: str, index: int) -> bool:
     return before.isalnum() and not after.isalnum()
 
 
+def _closes_after_punctuation(text: str, index: int) -> bool:
+    """Return True when a quote closes a phrase that ends with punctuation."""
+    before = text[index - 1] if index else ""
+    after = text[index + 1] if index + 1 < len(text) else ""
+    return before in _QUOTE_CLOSE_PUNCTUATION and not after.isalnum()
+
+
+def _quoted_token_end(text: str, index: int) -> int:
+    end = index + 1
+    while end < len(text) and text[end].isalnum():
+        end += 1
+    return end
+
+
+def _is_decade_or_year(token: str) -> bool:
+    """Return True for short year forms such as 90s, 90S, or 99."""
+    if len(token) == 2 and token.isdigit():
+        return True
+    return len(token) == 3 and token[:2].isdigit() and token[2] in {"s", "S"}
+
+
 def _is_apostrophe(text: str, index: int, *, wrapper: bool) -> bool:
     """Return True when a single quote is an apostrophe, not a quotation mark."""
     if text[index] != "'":
@@ -141,19 +192,18 @@ def _is_apostrophe(text: str, index: int, *, wrapper: bool) -> bool:
         return True
     before = text[index - 1] if index else ""
     after = text[index + 1] if index + 1 < len(text) else ""
-    if not before.isalnum() and after.isdigit():
-        end = index + 1
-        while end < len(text) and text[end].isdigit():
-            end += 1
-        # '90s and '99 are apostrophes. A quoted number such as '5' is not.
-        return end >= len(text) or text[end] != "'"
-    if not before.isalnum() and after.isalpha():
-        end = index + 1
-        while end < len(text) and text[end].isalnum():
-            end += 1
-        # 'til and 'cause are apostrophes. A quoted word such as 'hello' is not.
-        return end >= len(text) or text[end] != "'"
-    return False
+    if before.isalnum() or not after.isalnum():
+        return False
+    end = _quoted_token_end(text, index)
+    # 'hello' and '5' are quotations, even when the word is also an elision.
+    if end < len(text) and text[end] == "'":
+        return False
+    token = text[index + 1 : end]
+    if after.isdigit():
+        # '90s and '99 are apostrophes. '5 apples' is a quotation.
+        return _is_decade_or_year(token)
+    # 'til and 'cause are apostrophes. 'hello.' is a quotation.
+    return token.lower() in _LEADING_ELISIONS
 
 
 def _quotes_are_balanced(text: str, quote: str) -> bool:
@@ -194,8 +244,42 @@ def _apostrophe_closes_later(text: str, index: int, quote: str) -> bool:
     return not _quotes_are_balanced(text[index + 1 :], quote)
 
 
+def _possessive_before_final_close(text: str, open_index: int, index: int) -> bool:
+    """Return True when a trailing apostrophe is possessive before a final closer."""
+    word_start = index - 1
+    while word_start > open_index and text[word_start].isalnum():
+        word_start -= 1
+    word = text[word_start + 1 : index]
+    if not word.lower().endswith("s"):
+        return False
+    if word.lower() in _QUOTED_S_WORDS:
+        return False
+    cursor = index + 1
+    while cursor < len(text) and text[cursor].isspace():
+        cursor += 1
+    if cursor >= len(text) or not text[cursor].isalnum():
+        return False
+    later = cursor
+    saw_word = False
+    while later < len(text):
+        if text[later].isalnum():
+            saw_word = True
+        if text[later] != "'" or _is_apostrophe(text, later, wrapper=False):
+            later += 1
+            continue
+        # A later word-ending quote, such as book', already continues the phrase.
+        if _trailing_apostrophe(text, later):
+            return False
+        return (
+            saw_word
+            and later == len(text) - 1
+            and _closes_after_punctuation(text, later)
+        )
+    return False
+
+
 def _nested_single_quote_close(text: str, open_index: int) -> int | None:
-    """Close a nested single quote at its last word-ending apostrophe."""
+    """Close a nested single quote after its word or ending punctuation."""
     last_close = None
     index = open_index + 1
     while index < len(text):
@@ -203,9 +287,18 @@ def _nested_single_quote_close(text: str, open_index: int) -> int | None:
             index += 1
             continue
         if _trailing_apostrophe(text, index):
+            if _possessive_before_final_close(text, open_index, index):
+                index += 1
+                continue
             last_close = index
             index += 1
             continue
+        if _closes_after_punctuation(text, index):
+            # 'hello.' closes here. 'James' book.' also closes here, because
+            # the earlier apostrophe was possessive. A final wrapper quote
+            # after 'hello' please.' does not steal that earlier close.
+            if last_close is None or index != len(text) - 1:
+                return index
         break
     return last_close
 
@@ -251,7 +344,12 @@ def _unwrap_matching_quotes(text: str) -> str:
         return text
     if _closing_quote_index(text, 0, text[0]) != len(text) - 1:
         return text
-    return text[1:-1].strip()
+    unwrapped = text[1:-1].strip()
+    # Keep the wrapper when removing it would drop a real quotation mark,
+    # as in 'Read 'James' book.'
+    if not _quotes_are_balanced(unwrapped, text[0]):
+        return text
+    return unwrapped
 
 
 def extract_cleaned_text(raw: str) -> str:
