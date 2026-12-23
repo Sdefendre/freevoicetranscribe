@@ -70,9 +70,24 @@ _LEADING_ELISIONS = frozenset(
 )
 # A nested quote can close after sentence punctuation, as in 'hello.'
 _QUOTE_CLOSE_PUNCTUATION = frozenset(".!?,;:")
-# Short quoted words that end in s, such as 'yes', are quotations rather than possessives.
-_QUOTED_S_WORDS = frozenset(
-    {"boss", "bus", "class", "his", "its", "plus", "this", "yes"}
+# Words that usually sit outside a quotation, as in 'was' please.
+_AFTER_QUOTE_WORDS = frozenset(
+    {
+        "again",
+        "here",
+        "instead",
+        "later",
+        "now",
+        "once",
+        "please",
+        "then",
+        "there",
+        "today",
+        "tomorrow",
+        "tonight",
+        "too",
+        "yesterday",
+    }
 )
 
 WRITE_SYSTEM_PROMPT = """You edit dictated speech into written text.
@@ -244,38 +259,17 @@ def _apostrophe_closes_later(text: str, index: int, quote: str) -> bool:
     return not _quotes_are_balanced(text[index + 1 :], quote)
 
 
-def _possessive_before_final_close(text: str, open_index: int, index: int) -> bool:
-    """Return True when a trailing apostrophe is possessive before a final closer."""
+def _possessive_wrapper_continues(text: str, index: int) -> bool:
+    """Return True when 'James' book' keeps going to the final wrapper quote."""
     word_start = index - 1
-    while word_start > open_index and text[word_start].isalnum():
+    while word_start > 0 and text[word_start].isalnum():
         word_start -= 1
     word = text[word_start + 1 : index]
-    if not word.lower().endswith("s"):
+    # A quoted reply such as 'yes' please' is not a possessive phrase.
+    if not word[:1].isupper() or not word.lower().endswith("s") or text[-1] != "'":
         return False
-    if word.lower() in _QUOTED_S_WORDS:
-        return False
-    cursor = index + 1
-    while cursor < len(text) and text[cursor].isspace():
-        cursor += 1
-    if cursor >= len(text) or not text[cursor].isalnum():
-        return False
-    later = cursor
-    saw_word = False
-    while later < len(text):
-        if text[later].isalnum():
-            saw_word = True
-        if text[later] != "'" or _is_apostrophe(text, later, wrapper=False):
-            later += 1
-            continue
-        # A later word-ending quote, such as book', already continues the phrase.
-        if _trailing_apostrophe(text, later):
-            return False
-        return (
-            saw_word
-            and later == len(text) - 1
-            and _closes_after_punctuation(text, later)
-        )
-    return False
+    rest = text[index + 1 : -1].strip()
+    return bool(rest) and " " not in rest and rest.isalnum()
 
 
 def _nested_single_quote_close(text: str, open_index: int) -> int | None:
@@ -287,17 +281,17 @@ def _nested_single_quote_close(text: str, open_index: int) -> int | None:
             index += 1
             continue
         if _trailing_apostrophe(text, index):
-            if _possessive_before_final_close(text, open_index, index):
-                index += 1
-                continue
             last_close = index
             index += 1
             continue
         if _closes_after_punctuation(text, index):
-            # 'hello.' closes here. 'James' book.' also closes here, because
-            # the earlier apostrophe was possessive. A final wrapper quote
-            # after 'hello' please.' does not steal that earlier close.
+            quoted = text[open_index + 1 : last_close] if last_close is not None else ""
+            # 'hello.' closes here. 'James' book.' inside a longer reply does too.
             if last_close is None or index != len(text) - 1:
+                return index
+            # 'the dogs' bowls.' is still open. 'was' please.' and
+            # 'the dogs' bowls' please.' already closed on a word.
+            if " " in quoted and "'" not in quoted:
                 return index
         break
     return last_close
@@ -327,11 +321,16 @@ def _closing_quote_index(text: str, open_index: int, quote: str) -> int | None:
             continue
         if quote == "'" and _trailing_apostrophe(text, index):
             if not _word_opened_by_quote(text, index):
-                index += 1
-                continue
+                # dogs' is possessive. The last quote in 'Hello there' closes the wrapper.
+                if not (open_index == 0 and index == len(text) - 1):
+                    index += 1
+                    continue
             # 'James' book' opens with a quote, so an early apostrophe may be
             # possessive. 'hello' closes as soon as that quoted word ends.
-            if index != len(text) - 1 and _apostrophe_closes_later(text, index, quote):
+            if index != len(text) - 1 and (
+                _apostrophe_closes_later(text, index, quote)
+                or _possessive_wrapper_continues(text, index)
+            ):
                 index += 1
                 continue
         return index
@@ -345,10 +344,37 @@ def _unwrap_matching_quotes(text: str) -> str:
     if _closing_quote_index(text, 0, text[0]) != len(text) - 1:
         return text
     unwrapped = text[1:-1].strip()
-    # Keep the wrapper when removing it would drop a real quotation mark,
-    # as in 'Read 'James' book.'
-    if not _quotes_are_balanced(unwrapped, text[0]):
-        return text
+    return _restore_possessive_closer(text, unwrapped)
+
+
+def _restore_possessive_closer(original: str, unwrapped: str) -> str:
+    """Put back a possessive closer dropped from a wrapped reply."""
+    if (
+        len(original) < 4
+        or original[-1] != "'"
+        or original[-2] not in _QUOTE_CLOSE_PUNCTUATION
+        or not unwrapped
+        or unwrapped[-1] not in _QUOTE_CLOSE_PUNCTUATION
+    ):
+        return unwrapped
+    index = 0
+    while index < len(unwrapped):
+        if unwrapped[index] != "'" or not _opens_quote(unwrapped, index):
+            index += 1
+            continue
+        end = _quoted_token_end(unwrapped, index)
+        word = unwrapped[index + 1 : end]
+        if (
+            end < len(unwrapped)
+            and unwrapped[end] == "'"
+            and word.lower().endswith("s")
+        ):
+            rest = unwrapped[end + 1 :].strip()
+            next_word = rest[:-1].strip().split(" ", 1)[0].lower() if rest else ""
+            if rest and rest[-1] in _QUOTE_CLOSE_PUNCTUATION and "'" not in rest:
+                if next_word and next_word not in _AFTER_QUOTE_WORDS:
+                    return unwrapped + "'"
+        index = max(end, index + 1)
     return unwrapped
 
 
